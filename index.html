@@ -43,6 +43,34 @@ button.s{padding:6px 10px;min-height:34px;font-size:14px;border-radius:10px}
 .bad{border-color:var(--bad)!important;color:var(--bad)!important}
 .q{font-size:18px;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere}
 .a{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line);white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere}
+.pt{white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;line-height:1.6}
+.fig{display:block;width:100%;border-radius:10px;border:1px solid var(--line);background:#fff}
+.lec{display:inline-block;padding:3px 10px;border-radius:99px;background:var(--chip);font-size:13px;color:var(--sub)}
+.lbar{height:4px;background:var(--line);border-radius:4px;margin:0 0 16px;overflow:hidden}.lbar i{display:block;height:100%;background:var(--acc);transition:width .2s}
+.lb{padding:24px 20px 20px;border-radius:18px}
+.lt{font-size:23px;font-weight:700;line-height:1.38;letter-spacing:-.02em;margin:0 0 16px;word-break:keep-all}
+.lbody{font-size:17.5px;line-height:1.85;letter-spacing:-.01em;color:var(--ink)}
+.lbody p{margin:0 0 14px;word-break:keep-all;overflow-wrap:anywhere}.lbody p:last-child{margin-bottom:0}
+.lbody p.lead{font-weight:600}
+.lbody mark,.pre .q mark{background:none;color:inherit;font-weight:700;box-shadow:inset 0 -.38em 0 var(--mark)}
+.lab{display:inline-block;font-size:12.5px;font-weight:700;color:var(--acc);background:var(--chip);border-radius:6px;padding:2px 8px;margin-right:8px;vertical-align:2px;letter-spacing:0}
+.pre{border-radius:14px;background:var(--bg);padding:16px}.pre .q{font-size:19px;line-height:1.6;margin-top:8px;word-break:keep-all}
+.pre .ox{display:flex;gap:10px;margin-top:16px}.pre .ox button{flex:1;min-height:56px;font-size:22px;font-weight:700}
+.fb{display:flex;gap:8px;align-items:flex-start;border-radius:12px;padding:10px 12px;margin:0 0 16px;font-size:15px;line-height:1.55;word-break:keep-all}
+.fb b{white-space:nowrap}.fb.ok{background:color-mix(in srgb,var(--ok) 11%,transparent)}.fb.ok b{color:var(--ok)}.fb.no{background:color-mix(in srgb,var(--bad) 10%,transparent)}.fb.no b{color:var(--bad)}
+.lb .fig{max-height:52vh;object-fit:contain;margin:0 0 18px;cursor:zoom-in}
+.zoom{position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:50;display:flex;align-items:center;justify-content:center;padding:12px}.zoom img{max-width:100%;max-height:100%;background:#fff;border-radius:8px}
+.lsrc{margin-top:18px;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--sub);display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.lnav{position:sticky;bottom:0;padding:12px 0 calc(12px + env(safe-area-inset-bottom));background:linear-gradient(to top,var(--bg) 75%,transparent);display:flex;gap:10px}
+.lnav .b{min-height:52px;font-size:17px}
+.wl .w{padding:16px 0;border-top:1px solid var(--line)}.wl .w:first-child{border-top:0}
+.wl .w{padding:18px 0}.wl .wt{display:flex;align-items:center;gap:10px}.wl .wt b{font-size:27px;font-weight:700;letter-spacing:-.01em;line-height:1.25;word-break:break-word}
+.wl .wm{font-size:20px;margin-top:6px;line-height:1.5;word-break:keep-all}
+.wl .nu{display:flex;gap:8px;align-items:flex-start;font-size:16px;color:var(--sub);margin-top:8px;line-height:1.6;word-break:keep-all}
+.wl .nu i{font-style:normal;flex:none;font-size:12px;font-weight:700;color:var(--acc);background:var(--chip);border-radius:6px;padding:1px 7px;margin-top:3px}
+.lbody .katex-display>.katex{white-space:normal;max-width:100%}.lbody .katex-display{margin:.4em 0 .8em}
+.lsub{font-size:16px;color:var(--sub);line-height:1.6;margin:-6px 0 8px;word-break:keep-all}
+.say{flex:none;border:0;background:var(--chip);border-radius:99px;min-width:44px;height:36px;font-size:17px;cursor:pointer}
 .note{margin-top:8px;font-size:14px;color:var(--mid);white-space:pre-wrap}
 mark{background:var(--mark);color:inherit;padding:0 2px;border-radius:3px}
 .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:var(--chip);color:var(--sub);margin-right:4px}
@@ -88,7 +116,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-11-30.7';
+const VERSION = '2026-11-30.9';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -285,7 +313,9 @@ function lessonSec(id, sp) {
 function goalRange(g) {
   const a = M.order.indexOf(g.from_lesson), b = M.order.indexOf(g.to_lesson);
   if (a < 0 || b < 0) return [];
-  return M.order.slice(Math.min(a, b), Math.max(a, b) + 1);
+  // 가져온 순서가 과목끼리 섞여 있어도 시작 단원과 같은 책(SCI1, EVOC …)만 센다
+  const book = M.by[g.from_lesson].info.book || g.from_lesson.split('-')[0];
+  return M.order.slice(Math.min(a, b), Math.max(a, b) + 1).filter(id => (M.by[id].info.book || id.split('-')[0]) === book);
 }
 function activeGoals() { return (S.content?.goals || []).filter(g => String(g.active).toUpperCase() !== 'FALSE' && g.deadline); }
 
@@ -412,6 +442,20 @@ function learnDone() {
   save(); render();
 }
 // 연습: 복습 일정에 영향 없음 (기록은 practice로 따로 남음)
+// 발음: 기기에 내장된 음성(TTS)을 쓴다. 음성 파일 없음 → 기기마다 목소리가 다름
+function enVoice() {
+  const vs = (window.speechSynthesis && speechSynthesis.getVoices()) || [];
+  const en = vs.filter(v => /^en[-_]US/i.test(v.lang)); const pool = en.length ? en : vs.filter(v => /^en/i.test(v.lang));
+  return pool.find(v => /Samantha|Ava|Allison|Google US English|Microsoft (Aria|Jenny)/.test(v.name)) || pool.find(v => v.localService) || pool[0] || null;
+}
+if (window.speechSynthesis) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); }
+function say(t) {
+  if (!window.speechSynthesis) { toast('이 기기·브라우저는 발음 기능이 없어'); return; }
+  const v = enVoice(); if (!v) { toast('영어 음성이 기기에 없어 (설정 → 손쉬운 사용 → 음성 콘텐츠에서 추가)'); return; }
+  const u = new SpeechSynthesisUtterance(String(t).replace(/\b[AB]\b/g, '').replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim());
+  u.voice = v; u.lang = v.lang; u.rate = .85; speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+function zoomImg(src) { const d = document.createElement('div'); d.className = 'zoom'; d.innerHTML = '<img alt="">'; d.firstChild.src = src; d.onclick = () => d.remove(); document.body.appendChild(d); }
 function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 function startPractice(ids, title) {
   const d = derive(); ids = ids.filter(id => !d.susp.has(id));
@@ -629,15 +673,7 @@ function viewSession() {
       ${s.wrongIds.length ? `<div class="tiny" style="margin-top:6px">이번에 틀렸던 카드 ${s.wrongIds.length}개는 다음 회차 앞쪽에 나와.</div>` : ''}
       <div class="btns"><button class="b" onclick="undo()" ${s.hist.length ? '' : 'disabled'}>결과 되돌리기</button><button class="b p" onclick="endSession()">홈으로</button></div></div>`;
   }
-  if (s.kind === 'review' && s.stage === 'learn') {
-    const L = M.by[s.lesson], pts = Object.values(L.points), rg = lessonRange(s.lesson), vocab = !L.prompt && !L.checks.length;
-    let h = head('학습') + `<div class="box"><div style="font-size:20px;font-weight:700">${T(s.lesson)}</div><div class="tiny">${esc(L.info.subject)} · ${s.lesson} · ${levelOf(s.lesson)}</div>
-      ${rg.length ? `<div style="margin-top:10px"><b>교재 범위</b><div class="sub">${rg.map(esc).join(' · ')}</div></div>` : ''}
-      <div class="tiny" style="margin-top:8px">강의나 교재로 먼저 공부하고, 아래 내용을 설명할 수 있으면 인출로 넘어가.</div></div>`;
-    if (vocab) h += `<h2>외울 것 ${L.short.length}개</h2><div class="box list">` + L.short.map(c => `<div class="it row"><b class="grow">${esc(c.question)}</b><span>${esc(c.answer)}</span></div>`).join('') + `</div>`;
-    else h += `<h2>이걸 설명할 수 있으면 끝 (${pts.length})</h2><div class="box list">` + pts.map((p, k) => `<div class="it">${k + 1}. ${esc(p.answer)}</div>`).join('') + `</div>`;
-    return h + `<div class="btns"><button class="b p" style="flex:1" onclick="learnDone()">학습 끝 → 인출 시작<span class="kbd">Enter</span></button></div>`;
-  }
+  if (s.kind === 'review' && s.stage === 'learn') return viewLearn(s);
   if (s.kind === 'review' && s.stage === 'blank') {
     const L = M.by[s.lesson], checks = L.checks.filter(c => !derive().susp.has(c.id));
     let h = head('3단계 백지') + `<div class="box"><div class="q">${esc(L.prompt?.question || '이 단원을 아무것도 보지 말고 설명해 봐.')}</div>
@@ -774,7 +810,7 @@ function convertLessons(data, file, startOrder) {
     const pids = new Set((l.points || []).map(p => p.id));
     const row = (o) => Object.assign({id: '', lesson_id: id, kind: '', type: '', point_id: '', question: '', answer: '', keywords: '', source: '', needs_original: 'FALSE', note: '', status: 'active', updated: today_}, o);
     const yn = v => v === true || v === 'TRUE' ? 'TRUE' : 'FALSE';
-    (l.points || []).forEach(p => C.push(row({id: p.id, kind: 'point', point_id: p.id, answer: p.point, source: p.source || ''})));
+    (l.points || []).forEach(p => C.push(row({id: p.id, kind: 'point', point_id: p.id, question: p.title || '', answer: p.point, keywords: (p.keywords || []).join(' | '), source: p.source || ''})));
     (l.ox || []).forEach(x => {
       C.push(row({id: x.id, kind: 'ox', type: 'OX', point_id: x.point_id, question: x.question, answer: x.answer, source: x.source || '', needs_original: yn(x.needs_original), note: x.note || ''}));
       if (!/^[OX]/i.test(String(x.answer || '').trim())) err.push(`${x.id}: OX 정답이 O/X로 시작하지 않음`);
@@ -847,6 +883,58 @@ async function importSend() {
   } catch (e) { toast('실패: ' + e.message); }
 }
 
+
+/* ---------- 학습 단계: 포인트 하나씩 (먼저 맞혀보기 → 설명 → 다음) ---------- */
+function learnSteps(id) {
+  const L = M.by[id], pts = Object.values(L.points);
+  const vocab = !L.prompt && !L.checks.length;
+  return pts.map(p => {
+    const short = L.short.filter(c => c.point_id === p.id), ox = L.ox.filter(c => c.point_id === p.id);
+    const kws = short.flatMap(c => String(c.keywords || '').split('|').map(x => x.trim())).filter(x => x && x.length > 1);
+    const own = String(p.keywords || '').split('|').map(x => x.trim()).filter(Boolean);
+    return {p, vocab, short, ox: ox[0] || null, kws: [...new Set(own.length ? own : kws)].join(' | ')};
+  });
+}
+function lgo(d) { const s = S.session, n = learnSteps(s.lesson).length; s.lp = Math.max(0, Math.min(n, (s.lp || 0) + d)); s.lpick = null; save(); render(); window.scrollTo(0, 0); }
+function lpick(v) { S.session.lpick = v; save(); render(); }
+function bodyHtml(st) {
+  const t = String(st.p.answer || '');
+  if (/^(개념|공식|예제):/m.test(t)) return t.split('\n').map(line => { const m = line.match(/^(개념|공식|예제):\s*(.*)$/); return m ? `<p><span class="lab">${m[1]}</span>${hl(m[2], st.kws)}</p>` : `<p>${hl(line, st.kws)}</p>`; }).join('');
+  return t.split(/(?<=다\.)\s+|(?<=\.)\s+(?=[가-힣A-Z])/).filter(Boolean).map((x, k) => `<p${k ? '' : ' class="lead"'}>${hl(x, st.kws)}</p>`).join('');
+}
+function viewLearn(s) {
+  const L = M.by[s.lesson], steps = learnSteps(s.lesson), n = steps.length, i = s.lp || 0, rg = lessonRange(s.lesson);
+  const bar = `<div class="lbar"><i style="width:${Math.round(i / n * 100)}%"></i></div>`;
+  let h = `<div class="row" style="margin-bottom:10px"><div class="grow tiny">${T(s.lesson)} · 학습 ${Math.min(i + 1, n)}/${n}</div><button class="b s" onclick="endSession()">나가기</button></div>` + bar;
+  if (i >= n) return h + `<div class="box lb"><div class="lt">학습 끝</div><p>이제 안 보고 떠올리기야. OX → 단답${L.prompt ? ' → 백지' : ''} 순서로 가.</p>
+    <div class="tiny">${rg.map(esc).join(' · ')}${L.info.lec ? ' · ' + esc(L.info.lec) : ''}</div></div>
+    <div class="btns"><button class="b" onclick="lgo(-1)">← 이전</button><button class="b p" style="flex:1" onclick="learnDone()">인출 시작<span class="kbd">Enter</span></button></div>`;
+  const st = steps[i], p = st.p;
+  // 소제목이 없으면: 짧은 포인트는 그 자체를 제목으로 (설명은 아직 없음)
+  const shortOnly = !p.question && String(p.answer || '').length < 45;
+  const title = p.question || (shortOnly ? p.answer : `포인트 ${i + 1}`);
+  h += `<div class="box lb">`;
+  if (st.vocab) {
+    const g = st.short.find(c => c.type === '구별'), words = st.short.filter(c => c.type !== '구별');
+    h += `<div class="lt">${esc(String(p.answer).split(':')[0])}</div><p class="lsub">${esc(String(p.answer).split(':').slice(1).join(':').trim())}</p>
+      <div class="wl">${words.map(c => `<div class="w"><div class="wt"><b>${esc(c.question)}</b>${/^[A-Za-z]/.test(c.question) ? `<button class="say" aria-label="발음" onclick="say(M.card('${J(c.id)}').question)">🔊</button>` : ''}</div><div class="wm">${esc(c.answer)}</div>${c.note && !/강의에|확인|철자|못 함|못함/.test(c.note) ? `<div class="nu"><i>뉘앙스</i><span>${esc(c.note)}</span></div>` : ''}</div>`).join('')}</div>`;
+  } else {
+    h += `<div class="lt">${esc(title)}</div>`;
+    if (st.ox && !s.lpick) {
+      h += `<div class="pre"><div class="tiny">먼저 맞혀봐 (틀려도 괜찮아, 기록 안 돼)</div><div class="q">${hl(st.ox.question, '')}</div>
+        <div class="ox"><button class="b" onclick="lpick('O')">O</button><button class="b" onclick="lpick('X')">X</button></div>
+        <div style="text-align:center;margin-top:10px"><button class="b s" style="border:0;background:none;color:var(--sub)" onclick="lpick('-')">모르겠어, 설명 볼게</button></div></div>`;
+    } else {
+      if (st.ox && s.lpick !== '-') { const ok = String(st.ox.answer).trim()[0].toUpperCase() === s.lpick; h += `<div class="fb ${ok ? 'ok' : 'no'}"><b>${ok ? '✓ 맞았어' : '✗ 틀렸어'}</b><span>${esc(String(st.ox.answer).replace(/^[OX]\.\s*/, ''))}</span></div>`; }
+      if (p.fig) h += `<img class="fig" src="${esc(p.fig)}" alt="" onclick="zoomImg(this.src)">`;
+      h += shortOnly ? `<div class="tiny">이 포인트는 아직 설명이 없어. 교재 ${esc(p.source || '')}을 보고 넘어가.</div>` : `<div class="lbody">${bodyHtml(st)}</div>`;
+      h += `<div class="lsrc">${p.lec ? `<span class="lec">▶ ${esc(p.lec)}</span>` : ''}<span>${esc(p.source || '')}</span></div>`;
+    }
+  }
+  h += `</div><div class="lnav"><button class="b" onclick="lgo(-1)" ${i ? '' : 'disabled'}>←</button><button class="b p" style="flex:1" onclick="lgo(1)">${i === n - 1 ? '학습 마무리' : '다음'}</button></div>`;
+  return h;
+}
+
 /* ---------- 초기화 ---------- */
 function resetLesson(id) {
   if (!confirm(`「${M.by[id].info.title}」의 회차·문제 기록을 처음 상태로 돌릴까?\n시트 기록은 남고, 설정 탭에서 취소할 수 있어.`)) return;
@@ -881,7 +969,7 @@ document.addEventListener('keydown', e => {
   const s = S.session, k = e.key.toLowerCase();
   const click = sel => { const b = [...document.querySelectorAll('main button')].find(x => x.textContent.startsWith(sel)); if (b && !b.disabled) { e.preventDefault(); b.click(); } };
   if (k === 'z') return undo();
-  if (s.stage === 'learn') { if (k === 'enter') click('학습 끝'); return; }
+  if (s.stage === 'learn') { if (k === 'enter' || k === 'arrowright') { (s.lp || 0) >= learnSteps(s.lesson).length ? learnDone() : lgo(1); } else if (k === 'arrowleft') lgo(-1); else if ((k === 'o' || k === 'x') && !s.lpick) lpick(k.toUpperCase()); return; }
   if (s.stage === 'blank') { if (k === ' ' && !s.blankShow) click('체크리스트'); else if (k === 'enter' && s.blankShow) click('채점 끝'); return; }
   const cc = curCard();
   if (s.kind !== 'problem' && cc && cc.kind === 'ox') { if (s.pick == null) { if (k === 'o') click('O'); if (k === 'x') click('X'); } else if (k === 'enter' || k === ' ') click('다음'); return; }
