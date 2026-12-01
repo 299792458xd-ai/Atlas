@@ -123,7 +123,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-12-02.24';
+const VERSION = '2026-12-02.25';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -1272,11 +1272,11 @@ async function unzip(file) {
   const n = dv.getUint16(e + 10, true); let p = dv.getUint32(e + 16, true); const out = {};
   for (let i = 0; i < n; i++) {
     if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('zip 목록이 깨졌어');
-    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
+    const method = dv.getUint16(p + 10, true), crc = dv.getUint32(p + 16, true), usize = dv.getUint32(p + 24, true), csize = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
     const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nl)); p += 46 + nl + xl + cl;
     if (name.endsWith('/') || /__MACOSX\//.test(name)) continue;
     const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
-    out[name] = {method, data: buf.subarray(start, start + csize)};
+    out[name] = {method, data: buf.subarray(start, start + csize), sig: crc.toString(16) + '-' + usize, usize};
   }
   return out;
 }
@@ -1309,6 +1309,19 @@ async function imgPick(zips) {
     } catch (e) { R.errors.push(`${z.name}: ${e.message}`); }
   }
   const ids = new Set(); R.items.forEach(x => { const k = imgKey(x.it); if (ids.has(k)) R.warns.push(`${x.it.id}: 묶음 안에서 중복 (뒤의 것 사용)`); ids.add(k); });
+  // 이 기기에 이미 있는지: 새로 / 바뀜 / 같음 (같은 건 저장할 때 건너뜀)
+  R.n = {add: 0, chg: 0, same: 0};
+  for (const x of R.items) {
+    const k = imgKey(x.it), old = IMG.idx[k];
+    const metaSame = old && old.kind === x.it.kind && (old.caption || '') === (x.it.caption || '') && (old.draw || '') === (x.it.draw || '') && (old.src || '') === (x.it.src || '') && !!old.file === !!x.ent;
+    let same = false;
+    if (metaSame) {
+      if (!x.ent) same = true;
+      else if (old.sig) same = old.sig === x.ent.sig;
+      else { try { const b = await imgGet(k); same = !!b && b.size === x.ent.usize; } catch (e) {} } // 예전 버전으로 넣은 그림: 크기로 비교
+    }
+    x.st = !old ? 'add' : same ? 'same' : 'chg'; R.n[x.st]++;
+  }
   R.nProb = R.items.filter(x => x.it.kind === 'problem').length; R.nFig = R.items.filter(x => x.it.kind === 'fig').length; R.nDraw = R.items.filter(x => x.it.kind === 'draw').length;
   IMGIMP = R;
 }
@@ -1317,9 +1330,10 @@ function imgImportView() {
   const R = IMGIMP, e = R.errors, w = R.warns;
   return `<div class="box" style="margin-top:12px"><div class="tiny">${R.packs.map(esc).join(', ')}</div>
     <div style="margin-top:6px">문제 ${R.nProb} · 포인트 그림 ${R.nFig} · 그려볼 그림 설명 ${R.nDraw}</div>
+    <div class="sub" style="margin-top:4px">이 기기에: 새로 ${R.n.add} · 바뀐 것 ${R.n.chg} · 이미 있음 ${R.n.same}${R.n.same ? ' (건너뜀)' : ''}</div>
     ${e.length ? `<div class="warn tiny" style="margin-top:6px">오류 ${e.length}개 (이 항목만 빼고 넣어): ${e.slice(0, 10).map(esc).join(' / ')}${e.length > 10 ? ' …' : ''}</div>` : '<div class="okc tiny" style="margin-top:6px">검사 통과</div>'}
     ${w.length ? `<div class="tiny" style="margin-top:6px;color:var(--mid)">참고 ${w.length}개: ${w.slice(0, 6).map(esc).join(' / ')}${w.length > 6 ? ' …' : ''}</div>` : ''}
-    <div class="btns"><button class="b s" onclick="IMGIMP=null;render()">취소</button><button class="b s p" onclick="imgSave()" ${!R.items.length || !imgStoreOK() ? 'disabled' : ''}>이 기기에 넣기</button></div></div>`;
+    <div class="btns"><button class="b s" onclick="IMGIMP=null;render()">취소</button><button class="b s p" onclick="imgSave()" ${!(R.n.add + R.n.chg) || !imgStoreOK() ? 'disabled' : ''}>${R.n.add + R.n.chg ? `이 기기에 넣기 (${R.n.add + R.n.chg}개)` : '넣을 것 없음'}</button></div></div>`;
 }
 async function imgSave() {
   const R = IMGIMP; if (!R) return;
@@ -1327,12 +1341,13 @@ async function imgSave() {
   try {
     for (const x of R.items) {
       const k = imgKey(x.it);
+      if (x.st === 'same') { if (x.ent && !IMG.idx[k].sig) IMG.idx[k].sig = x.ent.sig; continue; }
       if (x.ent) { await imgPut(k, new Blob([await inflate(x.ent)], {type: x.type})); if (IMG.urls[k]) { URL.revokeObjectURL(IMG.urls[k]); delete IMG.urls[k]; } }
-      IMG.idx[k] = {kind: x.it.kind, file: !!x.ent, caption: x.it.caption || '', draw: x.it.draw || '', src: x.it.src || ''}; n++;
+      IMG.idx[k] = {kind: x.it.kind, file: !!x.ent, caption: x.it.caption || '', draw: x.it.draw || '', src: x.it.src || '', sig: x.ent ? x.ent.sig : ''}; n++;
       if (n % 50 === 0) await store.set('imgIndex', IMG.idx);
     }
     await store.set('imgIndex', IMG.idx);
-    IMGIMP = null; render(); toast(`그림 ${n}개 넣었어`);
+    IMGIMP = null; render(); toast(`새로 ${R.n.add} · 바뀐 것 ${R.n.chg} 넣었어${R.n.same ? ` · 같은 ${R.n.same}개는 건너뜀` : ''}`);
   } catch (e) { await store.set('imgIndex', IMG.idx); toast(`${n}개까지 넣고 멈췄어: ${e.message}`); render(); }
 }
 async function imgClear() {
