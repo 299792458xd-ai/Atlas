@@ -123,7 +123,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-12-01.13';
+const VERSION = '2026-12-01.15';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -349,14 +349,15 @@ function plan() {
     const pool = unstarted.length + startedToday.length;
     const studyDays = restToday ? daysLeft - 1 : daysLeft;
     let quota = 0;
-    if (!restToday) quota = goalQuota(pool, daysLeft, range.map(id => d.sched[id].first).filter(f => f && f < t).sort().pop(), t);
+    const notYet = g.start && t < g.start; // 시작일 전이면 새 단원 안 염
+    if (!restToday && !notYet) quota = goalQuota(pool, daysLeft, range.map(id => d.sched[id].first).filter(f => f && f < t).sort().pop(), t);
     const left = Math.max(0, quota - startedToday.length);
     return {g, range, unstarted, notDone, daysLeft, studyDays, newToday: unstarted.slice(0, left), startedToday, done: range.length - notDone.length,
       perDayNow: daysLeft > 0 ? pool / daysLeft : pool, perDayIfRest: daysLeft > 1 ? pool / (daysLeft - 1) : pool};
   });
   const seen = new Set(review), fresh = [], sp = speeds(), cap = num('daily_minutes', 60) * 60;
   let sec = review.reduce((s, id) => s + lessonSec(id, sp), 0), newSec = 0;
-  const newCap = cap * num('new_share', 0.4); // 새 단원은 예산의 이만큼까지만 — 1·7일 뒤 돌아올 복습 몫을 남겨 둔다
+  const newCap = cap * num('new_share', 0.6); // 새 단원은 예산의 이만큼까지만 — 1·7일 뒤 돌아올 복습 몫을 남겨 둔다
   const fits = cost => sec + cost <= cap && newSec + cost <= newCap;
   // 목표 새 단원: 밀린 목표(하루 1개 이상 필요)는 무조건, 나머지는 급한 순서로 예산 안에서만
   goals.flatMap(G => G.newToday.map(id => ({id, must: G.perDayNow >= 1, urg: G.perDayNow})))
@@ -399,8 +400,8 @@ function simulate(g, deadline, horizon) {
   const end = deadline || g.deadline, stop = horizon && horizon > end ? horizon : end;
   for (let day = t, i = 0; day <= stop && i < 400; day = addDays(day, 1), i++) {
     const left = diffDays(day, end) + 1;
-    let n = left > 0 ? goalQuota(queue.length, left, lastStart, day) : 0;
-    if (day === t) n = left > 0 ? Math.max(0, goalQuota(queue.length + doneToday, left, lastStart, day) - doneToday) : 0;
+    let n = left > 0 && !(g.start && day < g.start) ? goalQuota(queue.length, left, lastStart, day) : 0;
+    if (day === t) n = left > 0 && !(g.start && day < g.start) ? Math.max(0, goalQuota(queue.length + doneToday, left, lastStart, day) - doneToday) : 0;
     if (day === t && (d.mode[t] || 'normal') !== 'normal') n = 0;
     if (n > 0 || (day === t && doneToday)) lastStart = day;
     const todays = M.order.filter(id => st[id].next && st[id].next <= day);
