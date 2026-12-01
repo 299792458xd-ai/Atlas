@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#16171a" media="(prefers-color-scheme: dark)">
 <title>Atlas</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="katex/katex.min.css">
 <script defer src="katex/katex.min.js"></script>
 <script defer src="katex/auto-render.min.js" onload="typeset()"></script>
@@ -123,7 +123,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-12-01.18';
+const VERSION = '2026-12-01.19';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -177,8 +177,8 @@ const store = (() => {
     if (mode === 'ls') { try { return lsRead(k); } catch (e) { fail(e); mode = 'mem'; } }
     return mem[k];
   }
-  async function set(k, v) {
-    mem[k] = v;
+  async function set(k, v, noMem) { // noMem: 그림처럼 큰 건 메모리에 들고 있지 않는다
+    if (!noMem) mem[k] = v;
     if (mode === 'idb') {
       try { return await tx(d => new Promise((res, rej) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('abort')); })); }
       catch (e) { fail(e); mode = 'ls'; for (const key in mem) { try { localStorage.setItem(lsKey(key), JSON.stringify(mem[key])); } catch (x) {} } }
@@ -506,7 +506,7 @@ function orderCards(list) {
   const d = derive();
   const live = list.filter(c => !d.susp.has(c.id));
   const wrong = live.filter(c => d.lastRes(c.id) === 'wrong'), rest = live.filter(c => d.lastRes(c.id) !== 'wrong');
-  return [...wrong, ...rest].map(c => c.id);
+  return [...shuffle(wrong), ...shuffle(rest)].map(c => c.id); // 매 회차 순서를 섞는다 (정답 배열 외우기 방지)
 }
 function startReview(id, learn) {
   const L = M.by[id], first = !derive().sched[id].sessions;
@@ -635,7 +635,7 @@ function render() {
   if (!M) buildModel();
   const v = S.view === 'session' && S.session ? viewSession() : S.view === 'all' ? viewAll() : S.view === 'stats' ? viewStats() : S.view === 'fix' ? viewFix() : S.view === 'set' ? viewSet() : viewHome();
   $app.innerHTML = v;
-  typeset();
+  typeset(); hydrateImgs();
   const f = document.getElementById('flagNote'); if (f) f.focus();
   const ta = document.getElementById('blankText'); if (ta) ta.oninput = () => { S.blankText = ta.value; };
 }
@@ -775,7 +775,7 @@ function viewSession() {
   const stageLabel = s.kind === 'problem' ? '문제' : s.kind === 'practice' ? (isOx ? '연습 · OX' : '연습 · 단답') : isOx ? '1단계 OX' : '2단계 단답';
   const retry = s.kind !== 'problem' && s.wrongIds.includes(c.id) ? '<span class="tag">다시</span>' : '';
   let h = head(stageLabel, s.i + 1, s.queue.length) + `<div class="box"><div class="tiny">${retry}${c.type ? `<span class="tag">${esc(c.type)}</span>` : ''}${c.needs_original === 'TRUE' ? '<span class="tag">원본 보기</span>' : ''}</div>
-    <div class="q" style="margin-top:6px">${esc(c.question)}</div>`;
+    <div class="q" style="margin-top:6px">${esc(c.question)}</div>${s.kind === 'problem' ? imgTag(c.id) : ''}`;
   const ans = (body) => `<div class="a">${body}</div>${c.note ? `<div class="note">※ ${esc(c.note)}</div>` : ''}<div class="tiny" style="margin-top:6px">${esc(c.source)}</div>`;
   if (isOx) {
     const right = c.answer.trim().charAt(0).toUpperCase();
@@ -789,7 +789,7 @@ function viewSession() {
     if (!s.shown) h += `<div class="btns"><button class="b p" style="flex:1" onclick="S.session.shown=true;save();render()">정답 보기<span class="kbd">Space</span></button></div>`;
     else h += ans(hl(c.answer, c.keywords)) + `<div class="btns g3"><button class="b ok" onclick="rate('correct')">맞음<span class="kbd">1</span></button><button class="b mid" onclick="rate('hard')">애매<span class="kbd">2</span></button><button class="b bad" onclick="rate('wrong')">틀림<span class="kbd">3</span></button></div>`;
   } else {
-    if (!s.shown) h += `<div class="tiny" style="margin-top:8px">${/첫 수는\?\s*$/.test(c.question) ? '어떻게 시작할지 머릿속으로 정한 다음 확인해.' : '교재에서 풀고 나서 정답을 확인해.'}</div><div class="btns"><button class="b p" style="flex:1" onclick="S.session.shown=true;save();render()">정답 보기<span class="kbd">Space</span></button></div>`;
+    if (!s.shown) h += `<div class="tiny" style="margin-top:8px">${/첫 수는\?\s*$/.test(c.question) ? '어떻게 시작할지 머릿속으로 정한 다음 확인해.' : IMG.idx[c.id] ? '풀고 나서 정답을 확인해.' : '교재에서 풀고 나서 정답을 확인해. (설정 → 그림 묶음을 넣으면 문제가 여기 떠)'}</div><div class="btns"><button class="b p" style="flex:1" onclick="S.session.shown=true;save();render()">정답 보기<span class="kbd">Space</span></button></div>`;
     else h += ans(esc(c.answer)) + `<div class="btns"><button class="b ok" style="flex:1" onclick="rate('correct')">맞음<span class="kbd">1</span></button></div>
       <div class="tiny" style="margin-top:10px">틀렸으면 이유를 골라</div><div class="btns g3"><button class="b bad" onclick="rate('wrong','개념')">개념<span class="kbd">2</span></button><button class="b bad" onclick="rate('wrong','자료해석')">자료 해석<span class="kbd">3</span></button><button class="b bad" onclick="rate('wrong','실수')">실수<span class="kbd">4</span></button></div>`;
   }
@@ -860,9 +860,9 @@ function viewSet() {
   <div class="btns"><button class="b s" onclick="sync(true)">지금 동기화</button><button class="b s" onclick="backup()">기록 백업 파일 받기</button></div>
   <div class="tiny" style="margin-top:10px">아이폰은 홈 화면에 추가해서 써야 기기 기록이 안 지워져. 공유 버튼 → 홈 화면에 추가.</div></div>
   <h2>자료 가져오기</h2><div class="box">
-  <div class="tiny">GPT가 만든 JSON 파일을 골라. 여러 개 한 번에 돼. 같은 ID는 내용만 고쳐지고 새 ID는 추가돼. 학습 기록은 그대로야.</div>
-  <div class="btns"><label class="b s" style="display:inline-flex;align-items:center;cursor:pointer">파일 고르기<input type="file" accept=".json,application/json" multiple style="display:none" onchange="importPick(this.files)"></label></div>
-  ${importView()}</div>
+  <div class="tiny">GPT가 만든 JSON 파일을 골라. 여러 개 한 번에 돼. 같은 ID는 내용만 고쳐지고 새 ID는 추가돼. 학습 기록은 그대로야.<br>문제·그림 묶음(zip)도 여기서 넣어. 그림은 시트·깃허브로 안 가고 이 기기에만 저장돼서, 기기마다 한 번씩 넣어야 해.</div>
+  <div class="btns"><label class="b s" style="display:inline-flex;align-items:center;cursor:pointer">파일 고르기<input type="file" accept=".json,application/json,.zip,application/zip" multiple style="display:none" onchange="importPick(this.files)"></label></div>
+  ${importView()}${imgImportView()}<div class="tiny" style="margin-top:8px">이 기기 그림 ${Object.keys(IMG.idx).filter(k => IMG.idx[k].file).length}장${Object.keys(IMG.idx).length ? ` · <a href="#" onclick="imgClear();return false">그림 전부 지우기</a>` : ''}</div></div>
   <h2>초기화</h2><div class="box">
   <div class="tiny">단원 하나만 초기화하려면 단원 탭에서 그 단원의 초기화 버튼을 눌러.</div>
   <div class="btns"><button class="b s bad" onclick="resetAll()">전체 학습 기록 초기화</button><button class="b s" onclick="clearDevice()">이 기기만 비우기</button></div>
@@ -882,7 +882,7 @@ function backup() {
 
 /* ---------- 자료 가져오기 (GPT JSON → 시트) ---------- */
 let IMP = null; // {files, lessons, cards, errors, warns, newL, newC, updC}
-const SUBJECT = {SCI: '통합과학', SOC: '통합사회', MALG: '수학', MCAL: '수학', MSTA: '수학', KGRM: '국어', KLIT: '국어', KGOS: '국어', KVOC: '국어', EVOC: '영어', EGRM: '영어', ERD: '영어'};
+const SUBJECT = {SCI: '통합과학', SOC: '통합사회', MALG: '수학', MCAL: '수학', MSTA: '수학', MCM: '수학', MGEO: '수학', KGRM: '국어', KLIT: '국어', KGOS: '국어', KVOC: '국어', EVOC: '영어', EGRM: '영어', ERD: '영어'};
 const IDRE = /^[A-Z][A-Z0-9]*(-[A-Z0-9]+)+$/;
 function convertLessons(data, file, startOrder) {
   const L = [], C = [], err = [], warn = [], today_ = today();
@@ -890,7 +890,7 @@ function convertLessons(data, file, startOrder) {
     const id = l.lesson; if (!id) { err.push(`${file}: lesson ID 없음`); return; }
     const book = id.split('-')[0], pre = book.replace(/\d+$/, '');
     L.push({lesson_id: id, subject: SUBJECT[pre] || data.subject || pre, book, title: l.title || '', order: String(startOrder + L.length), source_file: file, status: 'active'});
-    const pids = new Set((l.points || []).map(p => p.id));
+    const pids = new Set([...(l.points || []).map(p => p.id), ...(S.content?.cards || []).filter(c => c.lesson_id === id && c.kind === 'point').map(c => c.id)]);
     const row = (o) => Object.assign({id: '', lesson_id: id, kind: '', type: '', point_id: '', question: '', answer: '', keywords: '', source: '', needs_original: 'FALSE', note: '', status: 'active', updated: today_}, o);
     const yn = v => v === true || v === 'TRUE' ? 'TRUE' : 'FALSE';
     (l.points || []).forEach(p => C.push(row({id: p.id, kind: 'point', point_id: p.id, question: p.title || '', answer: p.point, keywords: (p.keywords || []).join(' | '), source: p.source || ''})));
@@ -913,8 +913,16 @@ function convertLessons(data, file, startOrder) {
       if (!IDRE.test(c.id) || (c.point_id && !IDRE.test(c.point_id))) err.push(`${c.id}: ID 형식이 이상함 (영문 대문자·숫자·하이픈만)`);
       if (!c.id.startsWith(id + '-')) err.push(`${c.id}: ID가 ${id}-로 시작하지 않음`);
       if (c.kind !== 'point' && c.kind !== 'blank_prompt' && !pids.has(c.point_id)) err.push(`${c.id}: 연결된 포인트(${c.point_id || '없음'})가 없음`);
-      if ((c.kind === 'ox' || c.kind === 'short') && /교재|그림에서|그래프에서|지도에서/.test(c.question)) warn.push(`${c.id}: 질문에 교재·그림 표현`);
+      if ((c.kind === 'ox' || c.kind === 'short') && /교재|그림에서|그래프에서|지도에서|표에서/.test(c.question)) warn.push(`${c.id}: 질문에 교재·그림 표현`);
+      if (c.kind === 'short' && c.keywords) { const inQ = c.keywords.split(' | ').filter(k => k.length > 1 && c.question.includes(k)); if (inQ.length) warn.push(`${c.id}: 정답 강조어가 질문에 이미 있음 (${inQ.join(', ')})`); }
+      if (!String(c.answer || '').trim() && c.kind !== 'blank_prompt') (c.kind === 'check' ? warn : err).push(`${c.id}: ${c.kind === 'check' ? '백지 체크 내용' : '답'}이 비어 있음`);
     });
+    const oxs = (l.ox || []), oN = oxs.filter(x => /^O/i.test(String(x.answer).trim())).length;
+    if (oxs.length >= 6 && (oN / oxs.length < .25 || oN / oxs.length > .75)) warn.push(`${id}: OX 정답이 한쪽으로 몰림 (O ${oN}/${oxs.length})`);
+    const figN = [...(l.points || []), ...oxs, ...(l.short || [])].filter(x => x.fig).length;
+    if (figN) warn.push(`${id}: 그림 지정 ${figN}개 (그림 묶음 zip으로 따로 넣어야 보임)`);
+    const needO = C.filter(c => c.lesson_id === id && c.needs_original === 'TRUE').length;
+    if (needO) warn.push(`${id}: 원문 확인 필요 ${needO}개`);
   });
   if (!L.length) err.push(`${file}: 단원이 하나도 없음 (형식이 다른 파일?)`);
   return {L, C, err, warn};
@@ -924,9 +932,18 @@ async function importPick(files) {
   const haveL = new Set((S.content?.lessons || []).map(l => l.lesson_id)), haveC = new Set((S.content?.cards || []).map(c => c.id));
   let order = Math.max(0, ...(S.content?.lessons || []).map(l => +l.order || 0)) + 1;
   const all = {lessons: [], cards: [], errors: [], warns: [], files: files.map(f => f.name)};
+  const zips = files.filter(f => /\.zip$/i.test(f.name)); files = files.filter(f => !/\.zip$/i.test(f.name));
+  if (zips.length) await imgPick(zips);
+  if (!files.length) { render(); return; }
+  all.files = files.map(f => f.name);
   for (const f of files.sort((a, b) => a.name.localeCompare(b.name))) {
     try {
-      const r = convertLessons(JSON.parse(await f.text()), f.name, order);
+      let data = JSON.parse(await f.text());
+      if (data.schema === 'atlas-k1') { const k = k1ToV3(data); all.warns.push(...k.warn.map(x => `${f.name} 변환: ${x}`)); all.errors.push(...k.err.map(x => `${f.name} 변환: ${x}`)); data = k.out; }
+      if (data.pack && data.items) { all.errors.push(`${f.name}: 그림 목록 파일이야. 이미지가 든 zip을 통째로 골라`); continue; }
+      if (data.kind === 'lecture_supplement') { const r = supplementRows(data, f.name); all.cards.push(...r.C); all.errors.push(...r.err); all.warns.push(...r.warn); all.flags = (all.flags || []).concat(r.flags); continue; }
+      if (data.patch && !data.lessons) { all.errors.push(`${f.name}: 패치 파일은 아직 직접 못 넣어 · Claude한테 줘`); continue; }
+      const r = convertLessons(data, f.name, order);
       r.L.forEach(l => { if (haveL.has(l.lesson_id)) { const old = S.content.lessons.find(x => x.lesson_id === l.lesson_id); l.order = old.order; } else order++; });
       all.lessons.push(...r.L); all.cards.push(...r.C); all.errors.push(...r.err); all.warns.push(...r.warn);
     } catch (e) { all.errors.push(`${f.name}: JSON을 읽을 수 없음 (${e.message})`); }
@@ -961,8 +978,10 @@ async function importSend() {
     const r = await fetch(cfg.url, {method: 'POST', body: JSON.stringify({key: cfg.key, action: 'import', lessons: IMP.lessons, cards: IMP.cards})}).then(r => r.json());
     if (!r.ok) throw new Error(r.error || '실패');
     if (!r.cards) throw new Error('Code.gs가 예전 버전이야. 새 Code.gs로 배포해줘');
+    (IMP.flags || []).forEach(f => addLog({type: 'flag', card_id: f.id, lesson_id: f.lesson, note: f.note}));
+    const nf = (IMP.flags || []).length;
     IMP = null; await sync(true);
-    toast(`넣었어 · 문항 추가 ${r.cards.added} · 고침 ${r.cards.updated}`);
+    toast(`넣었어 · 문항 추가 ${r.cards.added} · 고침 ${r.cards.updated}${nf ? ` · 점검할 것 ${nf}개 표시` : ''}`);
   } catch (e) { toast('실패: ' + e.message); }
 }
 
@@ -1050,6 +1069,7 @@ function viewLearn(s) {
     } else {
       if (st.ox && s.lpick !== '-') { const ok = String(st.ox.answer).trim()[0].toUpperCase() === s.lpick; h += `<div class="fb ${ok ? 'ok' : 'no'}"><b>${ok ? '✓ 맞았어' : '✗ 틀렸어'}</b><span>${esc(String(st.ox.answer).replace(/^[OX]\.\s*/, ''))}</span></div>`; }
       if (p.fig) h += `<img class="fig" src="${esc(p.fig)}" alt="" onclick="zoomImg(this.src)">`;
+      else h += figHtml(p.id);
       h += shortOnly ? `<div class="tiny">이 포인트는 아직 설명이 없어. 교재 ${esc(p.source || '')}을 보고 넘어가.</div>` : `<div class="lbody">${bodyHtml(st)}</div>`;
       h += `<div class="lsrc">${p.lec ? `<span class="lec">▶ ${esc(p.lec)}</span>` : ''}<span>${esc(p.source || '')}</span></div>`;
     }
@@ -1101,6 +1121,152 @@ document.addEventListener('keydown', e => {
   else { if (k === '1') click('맞음'); if (k === '2') click('개념'); if (k === '3') click('자료'); if (k === '4') click('실수'); }
 });
 
+/* ---------- 지식층(atlas-k1, 수학) → 가져오기 형식 (k2site.py와 같은 규칙) ---------- */
+function k1ToV3(K) {
+  const warn = [], err = [], byL = {}, dr = {};
+  (K.concepts || []).forEach(k => (byL[k.lesson] = byL[k.lesson] || []).push(k));
+  (K.drills || []).forEach(d => (dr[d.lesson] = dr[d.lesson] || []).push(d));
+  const lines = k => { const o = [`개념: ${String(k.core || '').trim()}`]; if (k.why) o.push(k.why.trim());
+    (k.formula || []).forEach(f => o.push(`공식: ${f.trim()}`)); (k.conditions || []).forEach(c => o.push(`주의: ${c.trim()}`)); (k.traps || []).slice(0, 2).forEach(t => o.push(`주의: ${String(t.note || '').trim()}`));
+    const ex = k.example; if (ex && ex.q) { o.push(`예제: ${ex.q.trim()}`); (ex.steps || []).forEach(x => o.push(x.trim())); if (ex.a) o.push(`→ ${ex.a.trim()}`); } return o.join('\n'); };
+  const ns = s => String(s || '').replace(/\s/g, '');
+  const lessons = (K.lessons || []).map(L => {
+    const lid = L.lesson, ks = byL[lid] || [], pts = [], ox = [], sh = [], chk = [], probs = []; let nO = 0, nS = 0;
+    ks.forEach(k => {
+      const text = lines(k), kw = (k.keywords || []).filter(w => text.includes(w)), src = (k.lec || []).join(' / ');
+      pts.push({id: k.id, title: k.title, point: text, keywords: kw.slice(0, 4), source: src || K.book || ''});
+      (k.facts || []).forEach((f, i) => { nO++; const useX = i % 2 === 0 && f.x; ox.push({id: `${lid}-OX${String(nO).padStart(2, '0')}`, point_id: k.id, question: useX ? f.x : f.o, answer: ((useX ? 'X. ' : 'O. ') + String(f.why || '').trim()).trim(), source: src}); });
+      (k.cues || []).forEach(c => { nS++; sh.push({id: `${lid}-S${String(nS).padStart(2, '0')}`, point_id: k.id, type: '단답', question: c.q, answer: c.a, keywords: String(c.a).length <= 15 ? [c.a] : [], source: src}); });
+      chk.push({point_id: k.id, must_include: kw.slice(0, 3).length ? kw.slice(0, 3) : [k.title]});
+    });
+    const seen = new Set(), uniq = [];
+    (dr[lid] || []).slice().sort((a, b) => !a.problem - !b.problem).forEach(d => { const key = [ns(d.situation), ns(d.move), d.made !== '보충' ? ns(d.problem) : ''].join('|'); if (seen.has(key)) { warn.push(`${d.id}: 같은 상황·첫 수 드릴이라 뺌`); return; } seen.add(key); uniq.push(d); });
+    uniq.sort((a, b) => a.id.localeCompare(b.id)).forEach((d, j) => {
+      const pid = (d.concepts || [])[0]; if (!ks.some(k => k.id === pid)) { err.push(`${d.id}: 연결 개념 ${pid}가 이 단원에 없음`); return; }
+      probs.push({id: `${lid}-D${String(j + 1).padStart(2, '0')}`, point_id: pid, question: d.situation.trim() + (d.problem ? `\n\n문제: ${d.problem.trim()}` : '') + '\n\n첫 수는?',
+        answer: d.move.trim() + (d.trap ? `\n주의: ${d.trap.trim()}` : '') + (d.solution ? '\n' + d.solution.join('\n') : '') + (d.answer ? `\n답: ${d.answer}` : ''), source: (d.src || '') + (d.made === '보충' ? ' · 보충 문제' : ''), needs_original: false});
+    });
+    if (!pts.length) err.push(`${lid}: 개념 0개`);
+    return {lesson: lid, title: L.title, points: pts, ox, short: sh, blank: {prompt: `${L.title}: 배운 개념을 정의·공식·주의점까지 백지에 설명해봐.`, checklist: chk}, problems: probs};
+  });
+  return {out: {version: 3, subject: K.subject, lessons}, warn, err};
+}
+/* ---------- 강의 보충 파일 (kind: lecture_supplement) ---------- */
+function supplementRows(data, file) {
+  const C = [], err = [], warn = [], flags = [], today_ = today(), cards = S.content?.cards || [], byId = new Map(cards.map(c => [c.id, c]));
+  const row = (o) => Object.assign({id: '', lesson_id: '', kind: '', type: '', point_id: '', question: '', answer: '', keywords: '', source: '', needs_original: 'FALSE', note: '', status: 'active', updated: today_}, o);
+  const yn = v => v === true || v === 'TRUE' ? 'TRUE' : 'FALSE';
+  (data.lessons || []).forEach(l => {
+    const id = l.lesson; if (!M || !M.by[id]) { err.push(`${file}: ${id} 단원이 사이트에 없음`); return; }
+    const pts = new Set(Object.keys(M.by[id].points));
+    (l.ox || []).forEach(x => { C.push(row({id: x.id, lesson_id: id, kind: 'ox', type: 'OX', point_id: x.point_id, question: x.question, answer: x.answer, source: x.source || '', needs_original: yn(x.needs_original), note: ['강의 보충', x.note].filter(Boolean).join(' · ')}));
+      if (!/^[OX]/i.test(String(x.answer || '').trim())) err.push(`${x.id}: OX 정답이 O/X로 시작하지 않음`); });
+    (l.short || []).forEach(x => C.push(row({id: x.id, lesson_id: id, kind: 'short', type: x.type || '', point_id: x.point_id, question: x.question, answer: x.answer, keywords: (x.keywords || []).join(' | '), source: x.source || '', needs_original: yn(x.needs_original), note: ['강의 보충', x.note].filter(Boolean).join(' · ')})));
+    (l.emphasis || []).forEach(e => { const o = byId.get(e.card_id); if (!o) { warn.push(`강조 대상 ${e.card_id} 없음`); return; }
+      const add = `강의 강조: ${e.why || ''} (${e.source || ''})`; if (String(o.note || '').includes(add)) return;
+      C.push(Object.assign({}, o, {note: [o.note, add].filter(Boolean).join('\n'), updated: today_})); });
+    (l.conflicts || []).forEach(x => { flags.push({id: x.card_id, lesson: id, note: `강의와 다름: ${x.issue} (${x.source || ''})`}); warn.push(`충돌 ${x.card_id}: ${x.issue}`); });
+    const newIds = new Set([...(l.ox || []), ...(l.short || [])].map(x => x.id));
+    C.filter(c => newIds.has(c.id)).forEach(c => {
+      if (!IDRE.test(c.id) || !c.id.startsWith(id + '-')) err.push(`${c.id}: ID 형식이 이상함`);
+      if (!pts.has(c.point_id)) err.push(`${c.id}: 연결된 포인트(${c.point_id || '없음'})가 없음`);
+      if (byId.has(c.id) && !/강의 보충/.test(byId.get(c.id).note || '')) err.push(`${c.id}: 기존 교재 카드와 ID가 겹침`);
+    });
+  });
+  return {C, err, warn, flags};
+}
+
+/* ---------- 그림 묶음 (zip) : 기기에만 저장, 시트·깃허브로 안 감 ---------- */
+const IMG = {idx: {}, urls: {}};
+let IMGIMP = null;
+const imgKey = it => it.kind === 'fig' || it.kind === 'draw' ? it.id + '#fig' : it.id;
+function imgTag(id) { const m = IMG.idx[id]; return m && m.file ? `<img class="fig" style="margin-top:10px;cursor:zoom-in" data-img="${esc(id)}" alt="" onclick="zoomImg(this.src)">` : ''; }
+function figHtml(pid) {
+  const m = IMG.idx[pid + '#fig']; if (!m) return '';
+  if (m.file) return `<img class="fig" data-img="${esc(pid + '#fig')}" alt="${esc(m.caption || '')}" onclick="zoomImg(this.src)">${m.caption ? `<div class="tiny" style="margin:-12px 0 14px">${esc(m.caption)}</div>` : ''}`;
+  return m.draw ? `<div class="note" style="margin:0 0 14px">✎ 머릿속으로 그려봐: ${esc(m.draw)}</div>` : '';
+}
+async function hydrateImgs() {
+  for (const el of document.querySelectorAll('img[data-img]')) {
+    const id = el.dataset.img;
+    try { if (!IMG.urls[id]) { const b = await store.get('img:' + id); if (!b) continue; IMG.urls[id] = URL.createObjectURL(b); } el.src = IMG.urls[id]; } catch (e) {}
+  }
+}
+async function unzip(file) {
+  const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer);
+  let e = buf.length - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('zip 파일이 아니야');
+  const n = dv.getUint16(e + 10, true); let p = dv.getUint32(e + 16, true); const out = {};
+  for (let i = 0; i < n; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('zip 목록이 깨졌어');
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nl)); p += 46 + nl + xl + cl;
+    if (name.endsWith('/') || /__MACOSX\//.test(name)) continue;
+    const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
+    out[name] = {method, data: buf.subarray(start, start + csize)};
+  }
+  return out;
+}
+async function inflate(ent) {
+  if (ent.method === 0) return ent.data;
+  if (ent.method !== 8) throw new Error('지원 안 하는 압축 방식');
+  if (typeof DecompressionStream === 'undefined') throw new Error('이 브라우저는 zip 풀기를 못 해 (기기 업데이트 필요)');
+  return new Uint8Array(await new Response(new Blob([ent.data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+}
+async function imgPick(zips) {
+  const R = {packs: [], items: [], errors: [], warns: []};
+  if (store.mode !== 'idb') R.errors.push('이 기기는 IndexedDB 저장이 안 돼서 그림을 못 넣어');
+  const known = new Set((S.content?.cards || []).map(c => c.id));
+  for (const z of zips) {
+    try {
+      const ents = await unzip(z), idxName = Object.keys(ents).filter(n => /(^|\/)index\.json$/.test(n)).sort((a, b) => a.length - b.length)[0];
+      if (!idxName) { R.errors.push(`${z.name}: index.json이 없어`); continue; }
+      const base = idxName.replace(/index\.json$/, ''), idx = JSON.parse(new TextDecoder().decode(await inflate(ents[idxName])));
+      R.packs.push(`${z.name} (${idx.pack || ''})`);
+      (idx.items || []).forEach(it => {
+        if (!it.id || !IDRE.test(it.id)) { R.errors.push(`${z.name}: ID 형식 이상 ${it.id || '(없음)'}`); return; }
+        if (!known.has(it.id)) R.warns.push(`${it.id}: 사이트에 없는 카드 (카드를 먼저 넣으면 보여)`);
+        if (it.kind === 'draw') { R.items.push({it}); return; }
+        const ent = ents[base + it.file] || ents[it.file];
+        if (!ent) { R.errors.push(`${it.id}: 이미지 파일 없음 (${it.file})`); return; }
+        if (ent.data.length < 800) R.warns.push(`${it.id}: 이미지가 너무 작음`);
+        R.items.push({it, ent, type: /\.png$/i.test(it.file) ? 'image/png' : /\.webp$/i.test(it.file) ? 'image/webp' : 'image/jpeg'});
+      });
+    } catch (e) { R.errors.push(`${z.name}: ${e.message}`); }
+  }
+  const ids = new Set(); R.items.forEach(x => { const k = imgKey(x.it); if (ids.has(k)) R.warns.push(`${x.it.id}: 묶음 안에서 중복 (뒤의 것 사용)`); ids.add(k); });
+  R.nProb = R.items.filter(x => x.it.kind === 'problem').length; R.nFig = R.items.filter(x => x.it.kind === 'fig').length; R.nDraw = R.items.filter(x => x.it.kind === 'draw').length;
+  IMGIMP = R;
+}
+function imgImportView() {
+  if (!IMGIMP) return '';
+  const R = IMGIMP, e = R.errors, w = R.warns;
+  return `<div class="box" style="margin-top:12px"><div class="tiny">${R.packs.map(esc).join(', ')}</div>
+    <div style="margin-top:6px">문제 ${R.nProb} · 포인트 그림 ${R.nFig} · 그려볼 그림 설명 ${R.nDraw}</div>
+    ${e.length ? `<div class="warn tiny" style="margin-top:6px">오류 ${e.length}개 (이 항목만 빼고 넣어): ${e.slice(0, 10).map(esc).join(' / ')}${e.length > 10 ? ' …' : ''}</div>` : '<div class="okc tiny" style="margin-top:6px">검사 통과</div>'}
+    ${w.length ? `<div class="tiny" style="margin-top:6px;color:var(--mid)">참고 ${w.length}개: ${w.slice(0, 6).map(esc).join(' / ')}${w.length > 6 ? ' …' : ''}</div>` : ''}
+    <div class="btns"><button class="b s" onclick="IMGIMP=null;render()">취소</button><button class="b s p" onclick="imgSave()" ${!R.items.length || store.mode !== 'idb' ? 'disabled' : ''}>이 기기에 넣기</button></div></div>`;
+}
+async function imgSave() {
+  const R = IMGIMP; if (!R) return;
+  toast('그림 넣는 중…'); let n = 0;
+  try {
+    for (const x of R.items) {
+      const k = imgKey(x.it);
+      if (x.ent) { await store.set('img:' + k, new Blob([await inflate(x.ent)], {type: x.type}), true); if (IMG.urls[k]) { URL.revokeObjectURL(IMG.urls[k]); delete IMG.urls[k]; } }
+      IMG.idx[k] = {kind: x.it.kind, file: !!x.ent, caption: x.it.caption || '', draw: x.it.draw || '', src: x.it.src || ''}; n++;
+      if (n % 50 === 0) await store.set('imgIndex', IMG.idx);
+    }
+    await store.set('imgIndex', IMG.idx);
+    IMGIMP = null; render(); toast(`그림 ${n}개 넣었어`);
+  } catch (e) { await store.set('imgIndex', IMG.idx); toast(`${n}개까지 넣고 멈췄어: ${e.message}`); render(); }
+}
+async function imgClear() {
+  if (!confirm('이 기기에 넣은 그림을 전부 지울까? (카드·기록은 그대로)')) return;
+  for (const k of Object.keys(IMG.idx)) { try { await store.set('img:' + k, null, true); } catch (e) {} }
+  IMG.idx = {}; IMG.urls = {}; await store.set('imgIndex', {}); render(); toast('지웠어');
+}
+
 /* ---------- 시작 ---------- */
 (async () => {
   S.content = await store.get('content') || null;
@@ -1110,6 +1276,7 @@ document.addEventListener('keydown', e => {
   S.session = await store.get('session') || null;
   S.lastSync = await store.get('lastSync') || null;
   S.meta = await store.get('meta') || {};
+  try { IMG.idx = await store.get('imgIndex') || {}; } catch (e) {}
   buildModel();
   if (S.session && S.session.stage !== 'done') S.view = 'session';
   render();
