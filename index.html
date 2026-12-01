@@ -123,7 +123,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-12-01.15';
+const VERSION = '2026-12-01.18';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -210,7 +210,14 @@ function setting(k, d) {
 function num(k, d) { const v = parseFloat(setting(k, d)); return isNaN(v) ? d : v; }
 function intervals() { return String(setting('intervals', '1,7,21,30')).split(',').map(x => parseInt(x, 10)).filter(x => x > 0); }
 
+// 기록 합치기: 같은 log_id는 하나로, 시트에 올라간 표시(_s)는 어느 쪽이든 있으면 유지
+function mergeLogs(a, b) {
+  const m = new Map(); [...(a || []), ...(b || [])].forEach(l => { if (!l || !l.log_id) return; const o = m.get(l.log_id); m.set(l.log_id, o ? Object.assign({}, o, l, {_s: o._s || l._s}) : l); });
+  return [...m.values()].sort((x, y) => String(x.ts).localeCompare(String(y.ts)));
+}
 async function save() {
+  // 다른 탭이 저장한 기록을 지우지 않도록, 저장된 것과 합친 뒤 쓴다
+  try { const stored = await store.get('logs'); if (stored && stored.length) { const n = S.logs.length; S.logs = mergeLogs(stored, S.logs); if (S.logs.length !== n) D = null; } } catch (e) {}
   await store.set('logs', S.logs);
   await store.set('session', S.session);
   await store.set('lastSync', S.lastSync);
@@ -272,14 +279,17 @@ function derive() {
   const sched = {};
   (M ? M.order : []).forEach(id => {
     const list = ses.get(id) || [];
-    let L = 0, last = null, rate = null; const passDays = new Set();
+    let L = 0, last = null, graded = null, rate = null, promoDay = null; const passDays = new Set();
     list.forEach(s => {
-      rate = parseFloat(s.result) || 0;
-      if (rate >= pass) { L++; passDays.add(dstr(s.ts)); } else if (rate < hold) L = 0;
-      last = dstr(s.ts);
+      const day = dstr(s.ts); last = day;
+      if (s.result === '' || s.result == null || isNaN(parseFloat(s.result))) return; // 채점할 게 없던 회차: 미측정 (승급·강등 없음, 복습일도 안 밀림)
+      rate = parseFloat(s.result); graded = day;
+      if (rate >= pass) { if (promoDay !== day) { L++; promoDay = day; } passDays.add(day); } // 승급은 하루 한 번
+      else if (rate < hold) { L = 0; passDays.clear(); promoDay = null; }                    // 크게 틀리면 정착 기록도 처음부터
     });
     let next = null;
-    if (last) { next = addDays(last, IV[Math.min(Math.max(L - 1, 0), IV.length - 1)]); if (next > exam) next = exam < addDays(last, 1) ? addDays(last, 1) : exam; }
+    const base = graded || last; // 복습 간격은 마지막으로 채점한 날 기준
+    if (base) { next = addDays(base, IV[Math.min(Math.max(L - 1, 0), IV.length - 1)]); if (next > exam) next = exam < addDays(base, 1) ? addDays(base, 1) : exam; }
     sched[id] = {L, sessions: list.length, first: list[0] ? dstr(list[0].ts) : null, last, next, rate, passes: passDays.size, settled: passDays.size >= need,
       sessionToday: list.some(s => dstr(s.ts) === today())};
   });
@@ -356,7 +366,10 @@ function plan() {
       perDayNow: daysLeft > 0 ? pool / daysLeft : pool, perDayIfRest: daysLeft > 1 ? pool / (daysLeft - 1) : pool};
   });
   const seen = new Set(review), fresh = [], sp = speeds(), cap = num('daily_minutes', 60) * 60;
-  let sec = review.reduce((s, id) => s + lessonSec(id, sp), 0), newSec = 0;
+  // 오늘 이미 끝낸 회차 시간도 예산에서 뺀다 (하나 끝내면 다른 새 단원이 또 열리는 것 방지)
+  const doneTodayIds = M.order.filter(id => d.sched[id].sessionToday);
+  let sec = [...review, ...doneTodayIds].reduce((s, id) => s + lessonSec(id, sp), 0);
+  let newSec = doneTodayIds.filter(id => d.sched[id].first === t).reduce((s, id) => s + lessonSec(id, sp), 0);
   const newCap = cap * num('new_share', 0.6); // 새 단원은 예산의 이만큼까지만 — 1·7일 뒤 돌아올 복습 몫을 남겨 둔다
   const fits = cost => sec + cost <= cap && newSec + cost <= newCap;
   // 목표 새 단원: 밀린 목표(하루 1개 이상 필요)는 무조건, 나머지는 급한 순서로 예산 안에서만
@@ -413,6 +426,32 @@ function simulate(g, deadline, horizon) {
   }
   return {days, peak, peakDay};
 }
+// 모든 목표를 같은 예산에 넣고 하루하루 돌려보기 (오늘 계획 plan()과 같은 규칙)
+function simulateAll(horizon) {
+  const d = derive(), IV = intervals(), t = today(), sp = speeds(), cap = num('daily_minutes', 60) * 60, newCap = cap * num('new_share', 0.6);
+  const st = {}; M.order.forEach(id => st[id] = {L: d.sched[id].L, next: d.sched[id].next});
+  const Q = activeGoals().map(g => { const r = goalRange(g); return {g, q: r.filter(id => !d.sched[id].sessions), last: r.map(id => d.sched[id].first).filter(f => f && f < t).sort().pop() || null, done: null}; });
+  const days = []; let peak = 0, peakDay = t, over = 0;
+  for (let day = t, i = 0; i < (horizon || 120); day = addDays(day, 1), i++) {
+    const rest = day === t && (d.mode[t] || 'normal') !== 'normal';
+    const due = M.order.filter(id => st[id].next && st[id].next <= day && !(day === t && d.sched[id].sessionToday));
+    let sec = rest ? 0 : due.reduce((a, id) => a + lessonSec(id, sp), 0), ns = 0; const news = [];
+    if (day === t) { const dt = M.order.filter(id => d.sched[id].sessionToday); sec += dt.reduce((a, id) => a + lessonSec(id, sp), 0); ns += dt.filter(id => d.sched[id].first === t).reduce((a, id) => a + lessonSec(id, sp), 0); }
+    if (!rest) Q.map(o => { const left = diffDays(day, o.g.deadline) + 1, pool = o.q.length;
+        const n = (o.g.start && day < o.g.start) ? 0 : left > 0 ? goalQuota(pool, left, o.last, day) : pool;
+        return {o, n, must: left <= 0 || pool / Math.max(left, 1) >= 1, urg: pool / Math.max(left, 1)}; })
+      .filter(c => c.n > 0).sort((x, y) => (y.must - x.must) || (y.urg - x.urg))
+      .forEach(c => { for (let k = 0; k < c.n && c.o.q.length; k++) { const id = c.o.q[0], cost = lessonSec(id, sp);
+        if (!c.must && (sec + cost > cap || ns + cost > newCap)) return;
+        c.o.q.shift(); c.o.last = day; news.push(id); sec += cost; ns += cost; if (!c.o.q.length) c.o.done = day; } });
+    if (!rest) [...due, ...news].forEach(id => { st[id].L++; st[id].next = addDays(day, IV[Math.min(st[id].L - 1, IV.length - 1)]); });
+    days.push({day, min: sec / 60});
+    if (sec / 60 > peak) { peak = sec / 60; peakDay = day; }
+    if (sec > cap) over++;
+  }
+  const finish = {}; Q.forEach(o => finish[o.g.goal_id] = o.q.length ? null : (o.done || t));
+  return {days, peak, peakDay, over, finish};
+}
 function suggestExtend(g) {
   const budget = num('daily_minutes', 60);
   for (let k = 1; k <= 90; k++) { if (simulate(g, addDays(g.deadline, k)).peak <= budget) return k; }
@@ -451,9 +490,9 @@ async function sync(manual) {
     await store.set('content', S.content);
     const have = new Set(S.logs.map(l => l.log_id));
     (g.log || []).forEach(l => { if (!have.has(l.log_id)) S.logs.push(Object.assign({}, l, {_s: true})); });
-    S.meta = {hash: g.hash, logFrom: g.logCount, got: g.cards ? 'all' : 'log'}; await store.set('meta', S.meta);
+    D = null; buildModel(); await save(); // 받은 기록을 먼저 기기에 저장하고
+    S.meta = {hash: g.hash, logFrom: g.logCount, got: g.cards ? 'all' : 'log'}; await store.set('meta', S.meta); // 그다음 커서를 옮긴다
     S.lastSync = new Date().toISOString(); S.syncMsg = '';
-    D = null; buildModel(); await save();
   } catch (e) {
     S.syncMsg = '동기화 실패: ' + e.message;
   } finally {
@@ -555,12 +594,12 @@ function finishReview(rateV) {
   const s = S.session, L = M.by[s.lesson];
   const checks = L.checks.filter(c => !derive().susp.has(c.id));
   // 백지가 없는 단원(어휘 등)은 이번 회차 첫 시도 정답률로 판정 (애매 = 0.5)
-  const firsts = Object.values(s.first || {}), byFirst = firsts.length ? firsts.reduce((a, x) => a + (x === 'correct' ? 1 : x === 'hard' ? .5 : 0), 0) / firsts.length : 1;
+  const firsts = Object.values(s.first || {}), byFirst = firsts.length ? firsts.reduce((a, x) => a + (x === 'correct' ? 1 : x === 'hard' ? .5 : 0), 0) / firsts.length : null;
   const useBlank = checks.length && L.prompt;
-  const r = rateV != null ? rateV : useBlank ? checks.filter(c => s.checks[c.id]).length / checks.length : byFirst;
+  const r = rateV != null ? rateV : useBlank ? checks.filter(c => s.checks[c.id]).length / checks.length : byFirst; // null = 채점할 문항 없음
   s.rateKind = rateV != null || useBlank ? 'blank' : 'first';
   snap();
-  const l = addLog({type: 'session', lesson_id: s.lesson, stage: 'blank', result: r.toFixed(2), ms: s.blankT0 ? Date.now() - s.blankT0 : '',
+  const l = addLog({type: 'session', lesson_id: s.lesson, stage: 'blank', result: r == null ? '' : r.toFixed(2), ms: s.blankT0 ? Date.now() - s.blankT0 : '',
     note: `ox ${s.stats.ox[0]}/${s.stats.ox[0] + s.stats.ox[1]} · short ${s.stats.short[0]}/${s.stats.short[0] + s.stats.short[1]} · ${Math.round((Date.now() - s.startTs) / 60000)}분`});
   s.lastLog = l.log_id; s.stage = 'done'; s.rate = r; S.blankText = '';
   save(); sync(); render();
@@ -627,7 +666,7 @@ function syncLine() {
 function lessonRow(id, kind, sp) {
   const d = derive(), s = d.sched[id], L = M.by[id];
   const what = kind === 'done' ? `오늘 끝 · 다음 ${s.next ? md(s.next) : '-'}` : kind === 'new' || kind === 'free' ? `새 단원${kind === 'free' ? ' (자유 진도)' : ''} · ${lessonRange(id).slice(0, 2).join(', ') || '교재'} → 학습 → 인출` : `복습 ${s.sessions + 1}회차${s.next < today() ? ` · <span class="warn">${diffDays(s.next, today())}일 밀림</span>` : ''}`;
-  return `<div class="box row" ${kind === 'done' ? 'style="opacity:.55"' : ''}><div class="grow"><div>${kind === 'done' ? '✓ ' : ''}${esc(L.info.subject)} · ${T(id)}</div><div class="tiny">${what} · ${levelOf(id)} · ${id}${kind === 'done' ? '' : ` · 약 ${mins(lessonSec(id, sp))}분`}</div></div>
+  return `<div class="box row" ${kind === 'done' ? 'style="opacity:.55"' : ''}><div class="grow"><div>${kind === 'done' ? '✓ ' : ''}${esc(L.info.subject)} · ${T(id)}</div><div class="tiny">${what} · ${levelOf(id)} · ${esc(id)}${kind === 'done' ? '' : ` · 약 ${mins(lessonSec(id, sp))}분`}</div></div>
   ${kind === 'done' ? '' : `<button class="b p s" onclick="startReview('${J(id)}')">시작</button>`}</div>`;
 }
 function viewHome() {
@@ -658,13 +697,13 @@ function viewHome() {
     if (p.probRetry.length) h += `<div class="box row"><div class="grow">다시 풀 문제 ${p.probRetry.length}개<div class="tiny">마지막에 틀린 문제</div></div><button class="b s" onclick="startProblems(plan().probRetry.map(c=>c.id),'다시 풀 문제')">풀기</button></div>`;
   }
   if (p.goals.length) {
-    h += `<h2>목표</h2>`;
+    const all = simulateAll(150);
+    h += `<h2>목표</h2><div class="box tiny">목표 ${p.goals.length}개를 하루 ${budget}분에 같이 넣으면: 가장 바쁜 날 ${md(all.peakDay)} ${Math.round(all.peak)}분${all.over ? ` · <span class="warn">예산 넘는 날 ${all.over}일</span>` : ' · 예산 안'} (기본 속도 기준 추정)</div>`;
     p.goals.forEach(G => {
-      const sim = simulate(G.g), over = sim.peak > budget, pct = G.range.length ? G.done / G.range.length : 0;
-      const ext = over ? suggestExtend(G.g) : null;
-      h += `<div class="box"><div class="row"><div class="grow"><b>${esc(G.g.name)}</b><div class="tiny">${G.g.from_lesson} ~ ${G.g.to_lesson} · 기한 ${G.g.deadline} (${G.daysLeft > 0 ? `${G.daysLeft}일 남음` : '<span class="warn">기한 지남</span>'})</div></div><div>${G.done}/${G.range.length}</div></div>
+      const fin = all.finish[G.g.goal_id], late = !fin || fin > G.g.deadline, pct = G.range.length ? G.done / G.range.length : 0;
+      h += `<div class="box"><div class="row"><div class="grow"><b>${esc(G.g.name)}</b><div class="tiny">${esc(G.g.from_lesson)} ~ ${esc(G.g.to_lesson)} · 기한 ${esc(G.g.deadline)} (${G.daysLeft > 0 ? `${G.daysLeft}일 남음` : '<span class="warn">기한 지남</span>'})</div></div><div>${G.done}/${G.range.length}</div></div>
       <div class="bar"><i style="width:${pct * 100}%"></i></div>
-      <div class="tiny" style="margin-top:6px">${over ? `<span class="warn">${md(sim.peakDay)}쯤 하루 ${Math.round(sim.peak)}분 필요 · 예산 ${budget}분.</span> ${ext ? `기한을 ${ext}일 늘리거나 공부 시간을 늘려.` : '기한을 크게 늘려야 해.'}` : `계획대로면 가장 바쁜 날도 ${Math.round(sim.peak)}분 · 예산 안이야.`}</div></div>`;
+      <div class="tiny" style="margin-top:6px">${G.range.length ? (fin ? (late ? `<span class="warn">이대로면 ${md(fin)}에 끝나 · 기한보다 늦어</span>` : `이대로면 ${md(fin)}에 다 시작해 · 기한 안`) : '<span class="warn">150일 안에 다 못 끝내 · 기한이나 공부 시간을 늘려</span>') : '<span class="warn">범위의 단원이 아직 없어</span>'}</div></div>`;
     });
   }
   return h + syncLine();
@@ -675,7 +714,7 @@ function viewAll() {
     const s = d.sched[id], L = M.by[id];
     const st = `${levelOf(id)}${s.sessions ? ` · ${s.sessions}회차 · 다음 ${s.next ? md(s.next) : '-'}` : ''}`;
     const solved = L.problems.filter(p => d.att.has(p.id)).length;
-    h += `<div class="box"><div class="row"><div class="grow"><div>${T(id)}</div><div class="tiny">${id} · ${st} · 문제 ${solved}/${L.problems.length} · 약 ${mins(lessonSec(id, sp))}분</div></div></div>
+    h += `<div class="box"><div class="row"><div class="grow"><div>${T(id)}</div><div class="tiny">${esc(id)} · ${st} · 문제 ${solved}/${L.problems.length} · 약 ${mins(lessonSec(id, sp))}분</div></div></div>
     <div class="tiny">${esc(L.info.subject)}${lessonRange(id).length ? ' · ' + lessonRange(id).slice(0, 2).map(esc).join(', ') : ''}</div>
     ${S.prac === id ? `<div class="btns"><button class="b s" onclick="practiceLesson('${J(id)}','ox')">OX만</button><button class="b s" onclick="practiceLesson('${J(id)}','short')">단답만</button><button class="b s" onclick="practiceLesson('${J(id)}','all')">전체</button><button class="b s" onclick="S.prac=null;render()">취소</button></div>` : ''}
     <div class="btns"><button class="b s" onclick="startReview('${J(id)}')">회차 시작</button><button class="b s" onclick="startReview('${J(id)}', true)">학습 화면</button><button class="b s" onclick="S.prac='${J(id)}';render()">연습</button>${s.sessions || solved ? `<button class="b s bad" onclick="resetLesson('${J(id)}')">초기화</button>` : ''}<button class="b s" onclick="startProblems(M.by['${J(id)}'].problems.filter(p=>!derive().susp.has(p.id)).map(p=>p.id),M.by['${J(id)}'].info.title+' 문제')">문제 풀기</button></div></div>`;
@@ -712,7 +751,7 @@ function viewSession() {
     if (s.kind === 'problem') return head('끝') + `<div class="box"><div style="font-size:20px;font-weight:700">문제 끝</div><div class="sub">맞음 ${s.stats.ok} · 틀림 ${s.stats.bad}</div><div class="btns"><button class="b" onclick="undo()" ${s.hist.length ? '' : 'disabled'}>마지막 되돌리기</button><button class="b p" onclick="endSession()">홈으로</button></div></div>`;
     const sc = derive().sched[s.lesson];
     return head('끝') + `<div class="box"><div style="font-size:20px;font-weight:700">회차 끝</div>
-      <div class="sub">${s.rateKind === 'first' ? '첫 시도 정답률' : '백지'} ${Math.round(s.rate * 100)}% · ${levelOf(s.lesson)} · OX ${s.stats.ox[0]}/${s.stats.ox[0] + s.stats.ox[1]} · 단답 ${s.stats.short[0]}/${s.stats.short[0] + s.stats.short[1]}</div>
+      <div class="sub">${s.rate == null ? '채점할 문항이 없어 미측정 (복습 단계는 그대로)' : `${s.rateKind === 'first' ? '첫 시도 정답률' : '백지'} ${Math.round(s.rate * 100)}%`} · ${levelOf(s.lesson)} · OX ${s.stats.ox[0]}/${s.stats.ox[0] + s.stats.ox[1]} · 단답 ${s.stats.short[0]}/${s.stats.short[0] + s.stats.short[1]}</div>
       <div style="margin-top:8px">다음 복습: <b>${sc.next ? sc.next : '-'}</b>${sc.next ? ` (${diffDays(today(), sc.next)}일 뒤)` : ''}</div>
       ${s.wrongIds.length ? `<div class="tiny" style="margin-top:6px">이번에 틀렸던 카드 ${s.wrongIds.length}개는 다음 회차 앞쪽에 나와.</div>` : ''}
       <div class="btns"><button class="b" onclick="undo()" ${s.hist.length ? '' : 'disabled'}>결과 되돌리기</button><button class="b p" onclick="endSession()">홈으로</button></div></div>`;
@@ -788,7 +827,7 @@ function viewStats() {
 }
 function viewFix() {
   const d = derive();
-  const line = (id, extra) => { const c = M.card(id); return `<div class="it"><div class="tiny">${id}</div><div>${esc(c ? (c.question || c.answer) : '(지금 카드 목록에 없음)')}</div>${extra || ''}</div>`; };
+  const line = (id, extra) => { const c = M.card(id); return `<div class="it"><div class="tiny">${esc(id)}</div><div>${esc(c ? (c.question || c.answer) : '(지금 카드 목록에 없음)')}</div>${extra || ''}</div>`; };
   let h = `<h2>이상함 표시 ${d.flags.size}개</h2><div class="box list">`;
   if (!d.flags.size) h += '<div class="sub">없음</div>';
   d.flags.forEach((v, id) => { h += line(id, `${v.note ? `<div class="note">${esc(v.note)}</div>` : ''}<div class="tool"><button class="b s" onclick="addLog({type:'unflag',card_id:'${J(id)}'});render()">처리됨</button></div>`); });
@@ -1066,6 +1105,8 @@ document.addEventListener('keydown', e => {
 (async () => {
   S.content = await store.get('content') || null;
   S.logs = await store.get('logs') || [];
+  // 저장소 장애 때 localStorage로 빠졌던 기록이 있으면 같이 합친다
+  try { const ls = localStorage.getItem('atlas_kv_logs'); if (ls) S.logs = mergeLogs(S.logs, JSON.parse(ls)); } catch (e) {}
   S.session = await store.get('session') || null;
   S.lastSync = await store.get('lastSync') || null;
   S.meta = await store.get('meta') || {};
