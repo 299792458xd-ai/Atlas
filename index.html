@@ -123,7 +123,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-12-01.11';
+const VERSION = '2026-12-01.13';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -324,6 +324,14 @@ function goalRange(g) {
   const book = M.by[g.from_lesson].info.book || g.from_lesson.split('-')[0];
   return M.order.slice(Math.min(a, b), Math.max(a, b) + 1).filter(id => (M.by[id].info.book || id.split('-')[0]) === book);
 }
+// 하루 몇 단원 열지: 하루 1개 이상 필요하면 올림, 1개도 안 되면 N일에 1개씩 (마지막으로 연 날 기준)
+function goalQuota(pool, daysLeft, lastStart, day) {
+  if (pool <= 0) return 0;
+  if (daysLeft <= 0) return pool;
+  if (pool >= daysLeft) return Math.ceil(pool / daysLeft);
+  const gap = Math.floor(daysLeft / pool);
+  return !lastStart || diffDays(lastStart, day) >= gap ? 1 : 0;
+}
 function activeGoals() { return (S.content?.goals || []).filter(g => String(g.active).toUpperCase() !== 'FALSE' && g.deadline); }
 
 function plan() {
@@ -341,15 +349,24 @@ function plan() {
     const pool = unstarted.length + startedToday.length;
     const studyDays = restToday ? daysLeft - 1 : daysLeft;
     let quota = 0;
-    if (!restToday) quota = daysLeft > 0 ? Math.ceil(pool / daysLeft) : pool;
+    if (!restToday) quota = goalQuota(pool, daysLeft, range.map(id => d.sched[id].first).filter(f => f && f < t).sort().pop(), t);
     const left = Math.max(0, quota - startedToday.length);
     return {g, range, unstarted, notDone, daysLeft, studyDays, newToday: unstarted.slice(0, left), startedToday, done: range.length - notDone.length,
       perDayNow: daysLeft > 0 ? pool / daysLeft : pool, perDayIfRest: daysLeft > 1 ? pool / (daysLeft - 1) : pool};
   });
-  const seen = new Set(review), fresh = [];
-  goals.forEach(G => G.newToday.forEach(id => { if (!seen.has(id)) { seen.add(id); fresh.push(id); } }));
-  const sp = speeds();
-  let sec = [...review, ...fresh].reduce((s, id) => s + lessonSec(id, sp), 0);
+  const seen = new Set(review), fresh = [], sp = speeds(), cap = num('daily_minutes', 60) * 60;
+  let sec = review.reduce((s, id) => s + lessonSec(id, sp), 0), newSec = 0;
+  const newCap = cap * num('new_share', 0.4); // 새 단원은 예산의 이만큼까지만 — 1·7일 뒤 돌아올 복습 몫을 남겨 둔다
+  const fits = cost => sec + cost <= cap && newSec + cost <= newCap;
+  // 목표 새 단원: 밀린 목표(하루 1개 이상 필요)는 무조건, 나머지는 급한 순서로 예산 안에서만
+  goals.flatMap(G => G.newToday.map(id => ({id, must: G.perDayNow >= 1, urg: G.perDayNow})))
+    .sort((x, y) => (y.must - x.must) || (y.urg - x.urg))
+    .forEach(c => {
+      if (seen.has(c.id)) return;
+      const cost = lessonSec(c.id, sp);
+      if (!c.must && !fits(cost)) return;
+      seen.add(c.id); fresh.push(c.id); sec += cost; newSec += cost;
+    });
   // 목표 없는 책: 예산이 남는 만큼 책마다 하루 1단원씩 다음 단원을 연다 (settings free_skip=ERD,SOC1 처럼 뺄 책 지정)
   const free = [];
   if (m === 'normal') {
@@ -357,15 +374,14 @@ function plan() {
     const goalBooks = new Set(goals.map(G => G.range[0] && bookOf(G.range[0])).filter(Boolean));
     const skip = new Set(String(setting('free_skip', '')).split(',').map(x => x.trim()).filter(Boolean));
     const books = [...new Set(M.order.map(bookOf))].filter(b => !goalBooks.has(b) && !skip.has(b));
-    const cap = num('daily_minutes', 60) * 60;
     books.forEach(b => {
       const ids = M.order.filter(id => bookOf(id) === b);
       if (ids.some(id => d.sched[id].first === t)) return; // 이 책은 오늘 이미 하나 시작함
       const next = ids.find(id => !d.sched[id].sessions && !seen.has(id));
       if (!next) return;
       const cost = lessonSec(next, sp);
-      if (sec + cost > cap) return;
-      sec += cost; seen.add(next); free.push(next); fresh.push(next);
+      if (!fits(cost)) return;
+      sec += cost; newSec += cost; seen.add(next); free.push(next); fresh.push(next);
     });
   }
   const probTodo = M.order.filter(id => d.sched[id].sessions).flatMap(id => M.by[id].problems.filter(p => !d.susp.has(p.id) && !d.att.has(p.id)));
@@ -378,13 +394,15 @@ function simulate(g, deadline, horizon) {
   const d = derive(), IV = intervals(), t = today(), sp = speeds();
   const st = {}; M.order.forEach(id => st[id] = {L: d.sched[id].L, next: d.sched[id].next});
   const range = goalRange(g), queue = range.filter(id => !d.sched[id].sessions), doneToday = range.filter(id => d.sched[id].first === t).length;
+  let lastStart = range.map(id => d.sched[id].first).filter(f => f && f < t).sort().pop();
   const days = []; let peak = 0, peakDay = t;
   const end = deadline || g.deadline, stop = horizon && horizon > end ? horizon : end;
   for (let day = t, i = 0; day <= stop && i < 400; day = addDays(day, 1), i++) {
     const left = diffDays(day, end) + 1;
-    let n = left > 0 ? Math.ceil(queue.length / left) : 0;
-    if (day === t) n = left > 0 ? Math.max(0, Math.ceil((queue.length + doneToday) / left) - doneToday) : 0;
+    let n = left > 0 ? goalQuota(queue.length, left, lastStart, day) : 0;
+    if (day === t) n = left > 0 ? Math.max(0, goalQuota(queue.length + doneToday, left, lastStart, day) - doneToday) : 0;
     if (day === t && (d.mode[t] || 'normal') !== 'normal') n = 0;
+    if (n > 0 || (day === t && doneToday)) lastStart = day;
     const todays = M.order.filter(id => st[id].next && st[id].next <= day);
     const news = queue.splice(0, n);
     let sec = 0;
@@ -731,7 +749,7 @@ function viewSession() {
     if (!s.shown) h += `<div class="btns"><button class="b p" style="flex:1" onclick="S.session.shown=true;save();render()">정답 보기<span class="kbd">Space</span></button></div>`;
     else h += ans(hl(c.answer, c.keywords)) + `<div class="btns g3"><button class="b ok" onclick="rate('correct')">맞음<span class="kbd">1</span></button><button class="b mid" onclick="rate('hard')">애매<span class="kbd">2</span></button><button class="b bad" onclick="rate('wrong')">틀림<span class="kbd">3</span></button></div>`;
   } else {
-    if (!s.shown) h += `<div class="tiny" style="margin-top:8px">교재에서 풀고 나서 정답을 확인해.</div><div class="btns"><button class="b p" style="flex:1" onclick="S.session.shown=true;save();render()">정답 보기<span class="kbd">Space</span></button></div>`;
+    if (!s.shown) h += `<div class="tiny" style="margin-top:8px">${/첫 수는\?\s*$/.test(c.question) ? '어떻게 시작할지 머릿속으로 정한 다음 확인해.' : '교재에서 풀고 나서 정답을 확인해.'}</div><div class="btns"><button class="b p" style="flex:1" onclick="S.session.shown=true;save();render()">정답 보기<span class="kbd">Space</span></button></div>`;
     else h += ans(esc(c.answer)) + `<div class="btns"><button class="b ok" style="flex:1" onclick="rate('correct')">맞음<span class="kbd">1</span></button></div>
       <div class="tiny" style="margin-top:10px">틀렸으면 이유를 골라</div><div class="btns g3"><button class="b bad" onclick="rate('wrong','개념')">개념<span class="kbd">2</span></button><button class="b bad" onclick="rate('wrong','자료해석')">자료 해석<span class="kbd">3</span></button><button class="b bad" onclick="rate('wrong','실수')">실수<span class="kbd">4</span></button></div>`;
   }
@@ -929,7 +947,9 @@ function vocabSteps(L, p) {
   const ctxFor = c => { const w = bare(c.question); return w ? ctx.filter(x => String(x.question).toLowerCase().includes(w.split(' ')[0])) : []; };
   const imp = words.filter(c => /★★/.test(c.note || '') || /^기출/m.test(c.note || '') || ctxFor(c).length);
   const used = new Set(imp.flatMap(c => ctxFor(c).map(x => x.id)));
-  const steps = [{vocab: true, kind: 'group', p, short, words, imp: new Set(imp.map(c => c.id)), ctx: ctx.filter(x => !used.has(x.id))}];
+  // 단어가 많으면 6개씩 나눠 여러 장으로 (한 화면에 26개씩 몰리지 않게)
+  const per = 6, parts = Math.max(1, Math.ceil(words.length / per)), impSet = new Set(imp.map(c => c.id));
+  const steps = Array.from({length: parts}, (_, k) => ({vocab: true, kind: 'group', p, short, words: words.slice(k * per, (k + 1) * per), part: parts > 1 ? `${k + 1}/${parts}` : '', imp: impSet, ctx: k === parts - 1 ? ctx.filter(x => !used.has(x.id)) : []}));
   imp.forEach(c => steps.push({vocab: true, kind: 'word', p, c, ctx: ctxFor(c)}));
   return steps;
 }
@@ -947,7 +967,12 @@ function bodyHtml(st) {
 // 단어 주석: "이미지: …\n어감: (−) …" 형식이면 줄마다 라벨, 아니면 한 줄 뉘앙스
 function noteHtml(n) {
   n = String(n || '').trim(); if (!n || /강의에 뜻 없음|발음이 뭉개|철자 확인|근거 없음\)?$/.test(n)) return '';
-  const lines = n.split('\n').map(x => x.trim()).filter(Boolean), lab = /^(V포인트|영영|이미지|어감|확장|기출|함정|중요)\s*[:：]\s*(.*)$/;
+  // 작업 메모(재확인 권장, 잘림 등)는 화면에서 뺀다
+  n = n.split('\n').map(x => { const lb = (x.match(/^([가-힣A-Za-z]+\s*[:：])/) || [''])[0];
+    const out = x.split(/\s*;\s*|\s+\/\s+/).filter(seg => !/재확인|권장|잘림|확인 필요|미대조|자동 자막/.test(seg)).join(' / ');
+    return out && lb && !out.startsWith(lb) ? lb + ' ' + out : out; }).filter(Boolean).join('\n').trim();
+  if (!n) return '';
+  const lines = n.split('\n').map(x => x.trim()).filter(Boolean), lab = /^(V포인트|영영|이미지|어감|확장|기출|함정|중요|예문)\s*[:：]\s*(.*)$/;
   if (!lines.some(x => lab.test(x))) return `<div class="nu"><i>뉘앙스</i><span>${esc(n)}</span></div>`;
   return lines.map(x => { const m = x.match(lab); if (!m) return `<div class="nu"><span>${esc(x)}</span></div>`;
     if (m[1] === '어감') { const t = m[2].match(/^\(([+−\-]|중립)\)\s*(.*)$/); const cls = !t ? '' : t[1] === '+' ? 'pos' : t[1] === '중립' ? '' : 'neg';
@@ -972,7 +997,7 @@ function viewLearn(s) {
     h += `<div class="tiny">${esc(String(p.answer).split(':')[0])}</div>
       <div class="wl one"><div class="w"><div class="wt"><b>${esc(c.question)}</b>${sayBtn(c)}</div><div class="wm">${esc(c.answer)}</div>${noteHtml(c.note)}</div></div>${ctxHtml(st.ctx)}`;
   } else if (st.vocab) {
-    h += `<div class="lt">${esc(p.question || String(p.answer).split(':')[0])}</div><p class="lsub">${esc(p.question ? p.answer : String(p.answer).split(':').slice(1).join(':').trim())}</p>
+    h += `<div class="lt">${esc(p.question || String(p.answer).split(':')[0])}${st.part ? ` <span class="tiny">${st.part}</span>` : ''}</div><p class="lsub">${esc(p.question ? p.answer : String(p.answer).split(':').slice(1).join(':').trim())}</p>
       <div class="wl">${st.words.map(c => st.imp.has(c.id)
         ? `<div class="w"><div class="wt"><b>${esc(c.question)}</b>${sayBtn(c)}<span class="more">다음 장에서 자세히</span></div><div class="wm">${esc(c.answer)}</div></div>`
         : `<div class="w"><div class="wt"><b>${esc(c.question)}</b>${sayBtn(c)}</div><div class="wm">${esc(c.answer)}</div>${noteHtml(c.note)}</div>`).join('')}</div>${ctxHtml(st.ctx)}`;
