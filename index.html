@@ -123,7 +123,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-12-01.19';
+const VERSION = '2026-12-01.21';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -533,10 +533,17 @@ function enVoice() {
 }
 if (window.speechSynthesis) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); }
 function say(t) {
+  // 아이폰: 음성 목록이 늦게 오거나 비어 있을 때가 있어서, 목소리를 못 골라도 en-US로 그냥 읽게 한다
   if (!window.speechSynthesis) { toast('이 기기·브라우저는 발음 기능이 없어'); return; }
-  const v = enVoice(); if (!v) { toast('영어 음성이 기기에 없어 (설정 → 손쉬운 사용 → 음성 콘텐츠에서 추가)'); return; }
-  const u = new SpeechSynthesisUtterance(String(t).replace(/\b[AB]\b/g, '').replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim());
-  u.voice = v; u.lang = v.lang; u.rate = .85; speechSynthesis.cancel(); speechSynthesis.speak(u);
+  const text = String(t).replace(/\b[AB]\b/g, '').replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim();
+  if (!text) return;
+  const u = new SpeechSynthesisUtterance(text), v = enVoice();
+  u.lang = v ? v.lang : 'en-US'; if (v) u.voice = v; u.rate = .85;
+  u.onerror = e => { if (e.error !== 'interrupted' && e.error !== 'canceled') toast('발음 실패: ' + e.error + ' (아이폰은 무음 스위치를 꺼 봐)'); };
+  const ss = speechSynthesis;
+  // 아이폰은 cancel() 바로 뒤의 speak()를 같이 지워버릴 때가 있어서, 말하는 중일 때만 끊는다
+  if (ss.speaking || ss.pending) ss.cancel();
+  ss.resume(); ss.speak(u);
 }
 function zoomImg(src) { const d = document.createElement('div'); d.className = 'zoom'; d.innerHTML = '<img alt="">'; d.firstChild.src = src; d.onclick = () => d.remove(); document.body.appendChild(d); }
 function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
@@ -948,6 +955,11 @@ async function importPick(files) {
       all.lessons.push(...r.L); all.cards.push(...r.C); all.errors.push(...r.err); all.warns.push(...r.warn);
     } catch (e) { all.errors.push(`${f.name}: JSON을 읽을 수 없음 (${e.message})`); }
   }
+  // 같은 단원이 여러 파일에 있으면 처음 것만 (순서 번호가 뒤로 밀리지 않게)
+  { const seenL = new Set(); all.lessons = all.lessons.filter(l => !seenL.has(l.lesson_id) && seenL.add(l.lesson_id)); }
+  // 같이 고른 다른 파일에 들어 있는 포인트도 연결된 걸로 본다 (빈칸 보충 파일을 본편과 한 번에 넣어도 되게)
+  const batchPts = new Set(all.cards.filter(c => c.kind === 'point').map(c => c.id));
+  all.errors = all.errors.filter(e => { const m = e.match(/연결된 포인트\(([^)]+)\)가 없음/); return !(m && batchPts.has(m[1])); });
   const seen = new Set(); all.cards.forEach(c => { if (seen.has(c.id)) all.errors.push(`${c.id}: 가져올 파일 안에서 ID 중복`); seen.add(c.id); });
   all.newL = all.lessons.filter(l => !haveL.has(l.lesson_id)).length;
   all.newC = all.cards.filter(c => !haveC.has(c.id)).length;
