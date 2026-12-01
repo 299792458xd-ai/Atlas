@@ -67,8 +67,15 @@ button.s{padding:6px 10px;min-height:34px;font-size:14px;border-radius:10px}
 .wl .w{padding:18px 0}.wl .wt{display:flex;align-items:center;gap:10px}.wl .wt b{font-size:27px;font-weight:700;letter-spacing:-.01em;line-height:1.25;word-break:break-word}
 .wl .wm{font-size:20px;margin-top:6px;line-height:1.5;word-break:keep-all}
 .wl .nu{display:flex;gap:8px;align-items:flex-start;font-size:16px;color:var(--sub);margin-top:8px;line-height:1.6;word-break:keep-all}
+.wl.one .wt b{font-size:36px}.wl.one .wm{font-size:22px}.wl.one .w{padding-top:6px}
+.more{margin-left:auto;font-size:12.5px;color:var(--acc);background:var(--chip);border-radius:99px;padding:3px 9px;white-space:nowrap}
+.wl .nu.trap i{color:var(--bad)}.wl .nu.vp i{background:var(--acc);color:#fff}.wl .nu.vp span{color:var(--ink);font-weight:600}.tone{font-weight:700;font-size:14px;padding:0 6px;border-radius:5px;background:var(--chip)}.tone.neg{color:var(--bad)}.tone.pos{color:var(--ok)}.star{color:var(--mid);letter-spacing:2px}
+.cx{margin-top:18px;padding-top:14px;border-top:2px solid var(--line)}.cxh{font-size:14px;font-weight:700;color:var(--sub);margin-bottom:6px}
+.cxi{padding:12px 0;border-top:1px solid var(--line)}.cxi:first-of-type{border-top:0}.cxq{font-size:18px;line-height:1.6;word-break:keep-all;white-space:pre-wrap}
+.cx details{margin-top:6px;font-size:16px;line-height:1.6;color:var(--ink)}.cx summary{color:var(--acc);cursor:pointer;font-size:14.5px}
 .wl .nu i{font-style:normal;flex:none;font-size:12px;font-weight:700;color:var(--acc);background:var(--chip);border-radius:6px;padding:1px 7px;margin-top:3px}
 .lbody .katex-display>.katex{white-space:normal;max-width:100%}.lbody .katex-display{margin:.4em 0 .8em}
+.lab.w{color:var(--bad)}.lbody p.warnp{font-size:16px;color:var(--sub)}
 .lsub{font-size:16px;color:var(--sub);line-height:1.6;margin:-6px 0 8px;word-break:keep-all}
 .say{flex:none;border:0;background:var(--chip);border-radius:99px;min-width:44px;height:36px;font-size:17px;cursor:pointer}
 .note{margin-top:8px;font-size:14px;color:var(--mid);white-space:pre-wrap}
@@ -116,7 +123,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-11-30.9';
+const VERSION = '2026-12-01.11';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -342,10 +349,28 @@ function plan() {
   const seen = new Set(review), fresh = [];
   goals.forEach(G => G.newToday.forEach(id => { if (!seen.has(id)) { seen.add(id); fresh.push(id); } }));
   const sp = speeds();
-  const sec = [...review, ...fresh].reduce((s, id) => s + lessonSec(id, sp), 0);
+  let sec = [...review, ...fresh].reduce((s, id) => s + lessonSec(id, sp), 0);
+  // 목표 없는 책: 예산이 남는 만큼 책마다 하루 1단원씩 다음 단원을 연다 (settings free_skip=ERD,SOC1 처럼 뺄 책 지정)
+  const free = [];
+  if (m === 'normal') {
+    const bookOf = id => M.by[id].info.book || id.split('-')[0];
+    const goalBooks = new Set(goals.map(G => G.range[0] && bookOf(G.range[0])).filter(Boolean));
+    const skip = new Set(String(setting('free_skip', '')).split(',').map(x => x.trim()).filter(Boolean));
+    const books = [...new Set(M.order.map(bookOf))].filter(b => !goalBooks.has(b) && !skip.has(b));
+    const cap = num('daily_minutes', 60) * 60;
+    books.forEach(b => {
+      const ids = M.order.filter(id => bookOf(id) === b);
+      if (ids.some(id => d.sched[id].first === t)) return; // 이 책은 오늘 이미 하나 시작함
+      const next = ids.find(id => !d.sched[id].sessions && !seen.has(id));
+      if (!next) return;
+      const cost = lessonSec(next, sp);
+      if (sec + cost > cap) return;
+      sec += cost; seen.add(next); free.push(next); fresh.push(next);
+    });
+  }
   const probTodo = M.order.filter(id => d.sched[id].sessions).flatMap(id => M.by[id].problems.filter(p => !d.susp.has(p.id) && !d.att.has(p.id)));
   const probRetry = M.order.flatMap(id => M.by[id].problems.filter(p => !d.susp.has(p.id) && d.lastRes(p.id) === 'wrong'));
-  return {t, m, review, overdueHidden: due.length - review.length, fresh, goals, sec, probTodo, probRetry, sp};
+  return {t, m, review, overdueHidden: due.length - review.length, fresh, free, goals, sec, probTodo, probRetry, sp};
 }
 
 /* 기한까지 하루하루 돌려보기: 모든 회차 통과 가정 */
@@ -559,7 +584,7 @@ function render() {
 const T = id => esc(M.by[id]?.info.title || id);
 // onclick 안에 넣는 ID: 영문·숫자·-_ 외 문자는 버린다 (시트 내용이 코드로 실행되지 않게)
 const J = v => String(v ?? '').replace(/[^A-Za-z0-9_*.:-]/g, '');
-const BOOKNAME = {GP1_MAIN: '본책', GP2_MAIN: '본책', GP1_NOTE: '정리노트', GP2_NOTE: '정리노트', BOOK: '교재', KGOS: '고전시가 교재'};
+const BOOKNAME = {GP1_MAIN: '본책', GP2_MAIN: '본책', GP1_NOTE: '정리노트', GP2_NOTE: '정리노트', BOOK: '교재', KGOS: '고전시가 교재', KGRM: '문법 교재', KLIT: '문학 교재', KVOC: '어휘 교재', EGRM: '스타트 교재', ERD: '독해 교재'};
 function lessonRange(id) {
   const m = {};
   Object.values(M.by[id].all).forEach(c => String(c.source || '').replace(/([A-Z][A-Z0-9_]*)\s*p{1,2}\.\s*(\d+)(?:\s*[–-]\s*(\d+))?/g, (_, b, a, z) => {
@@ -582,7 +607,7 @@ function syncLine() {
 }
 function lessonRow(id, kind, sp) {
   const d = derive(), s = d.sched[id], L = M.by[id];
-  const what = kind === 'done' ? `오늘 끝 · 다음 ${s.next ? md(s.next) : '-'}` : kind === 'new' ? `새 단원 · ${lessonRange(id).slice(0, 2).join(', ') || '교재'} → 학습 → 인출` : `복습 ${s.sessions + 1}회차${s.next < today() ? ` · <span class="warn">${diffDays(s.next, today())}일 밀림</span>` : ''}`;
+  const what = kind === 'done' ? `오늘 끝 · 다음 ${s.next ? md(s.next) : '-'}` : kind === 'new' || kind === 'free' ? `새 단원${kind === 'free' ? ' (자유 진도)' : ''} · ${lessonRange(id).slice(0, 2).join(', ') || '교재'} → 학습 → 인출` : `복습 ${s.sessions + 1}회차${s.next < today() ? ` · <span class="warn">${diffDays(s.next, today())}일 밀림</span>` : ''}`;
   return `<div class="box row" ${kind === 'done' ? 'style="opacity:.55"' : ''}><div class="grow"><div>${kind === 'done' ? '✓ ' : ''}${esc(L.info.subject)} · ${T(id)}</div><div class="tiny">${what} · ${levelOf(id)} · ${id}${kind === 'done' ? '' : ` · 약 ${mins(lessonSec(id, sp))}분`}</div></div>
   ${kind === 'done' ? '' : `<button class="b p s" onclick="startReview('${J(id)}')">시작</button>`}</div>`;
 }
@@ -599,7 +624,7 @@ function viewHome() {
     ${p.m === 'normal' ? p.goals.map(G => G.daysLeft > 1 ? `<div class="tiny" style="margin-top:6px">쉬면 「${esc(G.g.name)}」 남은 ${G.unstarted.length + G.startedToday.length}단원을 ${G.daysLeft}일 → ${G.daysLeft - 1}일에 나눠 (하루 ${G.perDayNow.toFixed(2)} → ${G.perDayIfRest.toFixed(2)}개)</div>` : '').join('') : ''}
   </div>`;
   const doneToday = M.order.filter(id => derive().sched[id].sessionToday);
-  const items = [...p.review.map(id => [id, 'review']), ...p.fresh.map(id => [id, 'new']), ...doneToday.map(id => [id, 'done'])];
+  const items = [...p.review.map(id => [id, 'review']), ...p.fresh.map(id => [id, p.free.includes(id) ? 'free' : 'new']), ...doneToday.map(id => [id, 'done'])];
   if (items.length) {
     h += `<h2>오늘 할 일</h2>`;
     const subs = [...new Set(items.map(([id]) => M.by[id].info.subject))];
@@ -607,7 +632,7 @@ function viewHome() {
   }
   const wd = wrongDeck();
   if (wd.length) h += `<h2>연습</h2><div class="box row"><div class="grow">틀린 카드·약점 카드 ${wd.length}개<div class="tiny">복습 일정에 영향 없이 반복</div></div><button class="b s" onclick="startPractice(wrongDeck().slice(0,40),'틀린 카드 연습')">연습</button></div>`;
-  if (!p.review.length && !p.fresh.length && p.m !== 'rest') h += `<div class="box sub">${doneToday.length ? '오늘 할 회차는 다 했어.' : '오늘 할 회차가 없어.'}${activeGoals().length ? '' : ' 설정된 목표가 없으면 새 단원은 단원 탭에서 직접 시작해.'}</div>`;
+  if (!p.review.length && !p.fresh.length && p.m !== 'rest') h += `<div class="box sub">${doneToday.length ? '오늘 할 회차는 다 했어.' : '오늘 할 회차가 없어.'}${p.m === 'normal' ? ' 남은 예산 안에 들어가는 새 단원이 없어.' : ''}</div>`;
   if (p.probTodo.length || p.probRetry.length) {
     h += `<h2>문제</h2>`;
     if (p.probTodo.length) h += `<div class="box row"><div class="grow">아직 안 푼 문제 ${p.probTodo.length}개<div class="tiny">회차를 시작한 단원의 교재 문제</div></div><button class="b s" onclick="startProblems(plan().probTodo.slice(0,15).map(c=>c.id),'안 푼 문제')">15개 풀기</button></div>`;
@@ -799,7 +824,7 @@ function backup() {
 
 /* ---------- 자료 가져오기 (GPT JSON → 시트) ---------- */
 let IMP = null; // {files, lessons, cards, errors, warns, newL, newC, updC}
-const SUBJECT = {SCI: '통합과학', SOC: '통합사회', MALG: '수학', MCAL: '수학', MSTA: '수학', KGRM: '국어', KLIT: '국어', KGOS: '국어', KVOC: '국어', EVOC: '영어', EGRM: '영어'};
+const SUBJECT = {SCI: '통합과학', SOC: '통합사회', MALG: '수학', MCAL: '수학', MSTA: '수학', KGRM: '국어', KLIT: '국어', KGOS: '국어', KVOC: '국어', EVOC: '영어', EGRM: '영어', ERD: '영어'};
 const IDRE = /^[A-Z][A-Z0-9]*(-[A-Z0-9]+)+$/;
 function convertLessons(data, file, startOrder) {
   const L = [], C = [], err = [], warn = [], today_ = today();
@@ -888,6 +913,7 @@ async function importSend() {
 function learnSteps(id) {
   const L = M.by[id], pts = Object.values(L.points);
   const vocab = !L.prompt && !L.checks.length;
+  if (vocab) return pts.flatMap(p => vocabSteps(L, p));
   return pts.map(p => {
     const short = L.short.filter(c => c.point_id === p.id), ox = L.ox.filter(c => c.point_id === p.id);
     const kws = short.flatMap(c => String(c.keywords || '').split('|').map(x => x.trim())).filter(x => x && x.length > 1);
@@ -895,12 +921,39 @@ function learnSteps(id) {
     return {p, vocab, short, ox: ox[0] || null, kws: [...new Set(own.length ? own : kws)].join(' | ')};
   });
 }
+// 영단어: 묶음 한 장 + 중요한 단어(★★ 이상·기출·예문 있음)는 단어마다 한 장
+const bare = q => String(q || '').replace(/\b[AB]\b/g, '').replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+function vocabSteps(L, p) {
+  const short = L.short.filter(c => c.point_id === p.id);
+  const words = short.filter(c => !['구별', '문맥', '관계'].includes(c.type)), ctx = short.filter(c => c.type === '문맥' || c.type === '관계');
+  const ctxFor = c => { const w = bare(c.question); return w ? ctx.filter(x => String(x.question).toLowerCase().includes(w.split(' ')[0])) : []; };
+  const imp = words.filter(c => /★★/.test(c.note || '') || /^기출/m.test(c.note || '') || ctxFor(c).length);
+  const used = new Set(imp.flatMap(c => ctxFor(c).map(x => x.id)));
+  const steps = [{vocab: true, kind: 'group', p, short, words, imp: new Set(imp.map(c => c.id)), ctx: ctx.filter(x => !used.has(x.id))}];
+  imp.forEach(c => steps.push({vocab: true, kind: 'word', p, c, ctx: ctxFor(c)}));
+  return steps;
+}
+function ctxHtml(ctx) {
+  return ctx.length ? `<div class="cx"><div class="cxh">문장으로 보기</div>${ctx.map(c => `<div class="cxi"><div class="cxq">${esc(c.question)}</div><details><summary>해석 보기</summary><div>${esc(c.answer)}</div></details></div>`).join('')}</div>` : '';
+}
+const sayBtn = c => /^[A-Za-z]/.test(c.question) ? `<button class="say" aria-label="발음" onclick="say(M.card('${J(c.id)}').question)">🔊</button>` : '';
 function lgo(d) { const s = S.session, n = learnSteps(s.lesson).length; s.lp = Math.max(0, Math.min(n, (s.lp || 0) + d)); s.lpick = null; save(); render(); window.scrollTo(0, 0); }
 function lpick(v) { S.session.lpick = v; save(); render(); }
 function bodyHtml(st) {
   const t = String(st.p.answer || '');
-  if (/^(개념|공식|예제):/m.test(t)) return t.split('\n').map(line => { const m = line.match(/^(개념|공식|예제):\s*(.*)$/); return m ? `<p><span class="lab">${m[1]}</span>${hl(m[2], st.kws)}</p>` : `<p>${hl(line, st.kws)}</p>`; }).join('');
+  if (/^(개념|공식|주의|예제):/m.test(t)) return t.split('\n').map(line => { const m = line.match(/^(개념|공식|주의|예제):\s*(.*)$/); return m ? `<p${m[1] === '주의' ? ' class="warnp"' : ''}><span class="lab${m[1] === '주의' ? ' w' : ''}">${m[1]}</span>${hl(m[2], st.kws)}</p>` : `<p>${hl(line, st.kws)}</p>`; }).join('');
   return t.split(/(?<=다\.)\s+|(?<=\.)\s+(?=[가-힣A-Z])/).filter(Boolean).map((x, k) => `<p${k ? '' : ' class="lead"'}>${hl(x, st.kws)}</p>`).join('');
+}
+// 단어 주석: "이미지: …\n어감: (−) …" 형식이면 줄마다 라벨, 아니면 한 줄 뉘앙스
+function noteHtml(n) {
+  n = String(n || '').trim(); if (!n || /강의에 뜻 없음|발음이 뭉개|철자 확인|근거 없음\)?$/.test(n)) return '';
+  const lines = n.split('\n').map(x => x.trim()).filter(Boolean), lab = /^(V포인트|영영|이미지|어감|확장|기출|함정|중요)\s*[:：]\s*(.*)$/;
+  if (!lines.some(x => lab.test(x))) return `<div class="nu"><i>뉘앙스</i><span>${esc(n)}</span></div>`;
+  return lines.map(x => { const m = x.match(lab); if (!m) return `<div class="nu"><span>${esc(x)}</span></div>`;
+    if (m[1] === '어감') { const t = m[2].match(/^\(([+−\-]|중립)\)\s*(.*)$/); const cls = !t ? '' : t[1] === '+' ? 'pos' : t[1] === '중립' ? '' : 'neg';
+      return `<div class="nu"><i>어감</i><span>${t ? `<b class="tone ${cls}">${t[1] === '+' ? '긍정' : t[1] === '중립' ? '중립' : '부정'}</b> ` : ''}${esc(t ? t[2] : m[2])}</span></div>`; }
+    if (m[1] === '중요') return `<div class="nu"><i>중요</i><span class="star">${esc(m[2])}</span></div>`;
+    return `<div class="nu${m[1] === '함정' ? ' trap' : m[1] === 'V포인트' ? ' vp' : ''}"><i>${m[1]}</i><span>${esc(m[2])}</span></div>`; }).join('');
 }
 function viewLearn(s) {
   const L = M.by[s.lesson], steps = learnSteps(s.lesson), n = steps.length, i = s.lp || 0, rg = lessonRange(s.lesson);
@@ -914,10 +967,15 @@ function viewLearn(s) {
   const shortOnly = !p.question && String(p.answer || '').length < 45;
   const title = p.question || (shortOnly ? p.answer : `포인트 ${i + 1}`);
   h += `<div class="box lb">`;
-  if (st.vocab) {
-    const g = st.short.find(c => c.type === '구별'), words = st.short.filter(c => c.type !== '구별');
-    h += `<div class="lt">${esc(String(p.answer).split(':')[0])}</div><p class="lsub">${esc(String(p.answer).split(':').slice(1).join(':').trim())}</p>
-      <div class="wl">${words.map(c => `<div class="w"><div class="wt"><b>${esc(c.question)}</b>${/^[A-Za-z]/.test(c.question) ? `<button class="say" aria-label="발음" onclick="say(M.card('${J(c.id)}').question)">🔊</button>` : ''}</div><div class="wm">${esc(c.answer)}</div>${c.note && !/강의에|확인|철자|못 함|못함/.test(c.note) ? `<div class="nu"><i>뉘앙스</i><span>${esc(c.note)}</span></div>` : ''}</div>`).join('')}</div>`;
+  if (st.vocab && st.kind === 'word') {
+    const c = st.c;
+    h += `<div class="tiny">${esc(String(p.answer).split(':')[0])}</div>
+      <div class="wl one"><div class="w"><div class="wt"><b>${esc(c.question)}</b>${sayBtn(c)}</div><div class="wm">${esc(c.answer)}</div>${noteHtml(c.note)}</div></div>${ctxHtml(st.ctx)}`;
+  } else if (st.vocab) {
+    h += `<div class="lt">${esc(p.question || String(p.answer).split(':')[0])}</div><p class="lsub">${esc(p.question ? p.answer : String(p.answer).split(':').slice(1).join(':').trim())}</p>
+      <div class="wl">${st.words.map(c => st.imp.has(c.id)
+        ? `<div class="w"><div class="wt"><b>${esc(c.question)}</b>${sayBtn(c)}<span class="more">다음 장에서 자세히</span></div><div class="wm">${esc(c.answer)}</div></div>`
+        : `<div class="w"><div class="wt"><b>${esc(c.question)}</b>${sayBtn(c)}</div><div class="wm">${esc(c.answer)}</div>${noteHtml(c.note)}</div>`).join('')}</div>${ctxHtml(st.ctx)}`;
   } else {
     h += `<div class="lt">${esc(title)}</div>`;
     if (st.ox && !s.lpick) {
