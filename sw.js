@@ -1,6 +1,12 @@
 // Atlas 오프라인 캐시 — 화면 파일 + 수식 파일(katex/). 시트 요청은 건드리지 않음
-const CACHE = 'atlas-v3';
-self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', './index.html', './katex/katex.min.css', './katex/katex.min.js', './katex/auto-render.min.js']))); });
+const CACHE = 'atlas-v4';
+// 수식 글꼴도 미리 받아 둔다 (없는 파일이 있어도 설치는 계속)
+const FONTS = ['Main-Regular', 'Main-Bold', 'Main-Italic', 'Main-BoldItalic', 'Math-Italic', 'Math-BoldItalic', 'AMS-Regular', 'Size1-Regular', 'Size2-Regular', 'Size3-Regular', 'Size4-Regular', 'Caligraphic-Regular']
+  .map(n => './katex/fonts/KaTeX_' + n + '.woff2');
+self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(async c => {
+  await c.addAll(['./', './index.html', './katex/katex.min.css', './katex/katex.min.js', './katex/auto-render.min.js']);
+  await Promise.all(FONTS.map(f => c.add(f).catch(() => null)));
+})); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
