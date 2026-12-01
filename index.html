@@ -123,7 +123,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-12-01.21';
+const VERSION = '2026-12-01.22';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -185,7 +185,22 @@ const store = (() => {
     }
     if (mode === 'ls') { try { localStorage.setItem(lsKey(k), JSON.stringify(v)); return; } catch (e) { fail(e); mode = 'mem'; } }
   }
-  return {get, set, get mode() { return mode; }, get err() { return lastErr; }, get broken() { return mode === 'mem'; }};
+  // 아이폰은 IndexedDB가 잠깐 끊겼다가 돌아오는 일이 잦다. 한 번 실패했다고 영영 보조 저장으로 두지 말고 다시 시도한다
+  async function retryIdb() {
+    if (mode === 'idb') return true;
+    if (!window.indexedDB) { lastErr = '이 브라우저는 IndexedDB가 없음'; return false; }
+    dbp = null;
+    try {
+      await tx(d => new Promise((res, rej) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(Date.now(), '_probe'); t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }));
+      const prev = mode; mode = 'idb';
+      // 보조 저장에 있던 것들을 IndexedDB로 되돌려 놓는다
+      const keys = new Set(Object.keys(mem));
+      if (prev === 'ls') { try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('atlas_kv_')) keys.add(k.slice(9)); } } catch (e) {} }
+      for (const k of keys) { let v = mem[k]; if (v === undefined && prev === 'ls') { try { v = lsRead(k); } catch (e) {} } if (v !== undefined) await set(k, v, true); }
+      lastErr = ''; return true;
+    } catch (e) { fail(e); return false; }
+  }
+  return {get, set, retryIdb, get mode() { return mode; }, get err() { return lastErr; }, get broken() { return mode === 'mem'; }};
 })();
 
 /* ---------- 상태 ---------- */
@@ -863,7 +878,7 @@ function viewSet() {
   return viewSetup().replace('처음 설정', '설정') + `<div class="box"><div class="row"><span class="grow">사이트 버전</span><b>${VERSION}</b></div><div class="row"><span class="grow">이 기기 이름</span><b>${esc(cfg.device)}</b></div>
   <div class="row"><span class="grow">기기에 있는 기록</span>${S.logs.length}개</div><div class="row"><span class="grow">안 올라간 기록</span>${pending}개</div>
   <div class="row"><span class="grow">카드</span>${(S.content?.cards || []).length}줄</div>
-  <div class="row"><span class="grow">기기 저장 방식</span>${store.mode === 'idb' ? 'IndexedDB' : store.mode === 'ls' ? '보조 저장(localStorage)' : '<span class="warn">저장 안 됨</span>'}</div>${store.err ? `<div class="tiny warn">${esc(store.err)}</div>` : ''}
+  <div class="row"><span class="grow">기기 저장 방식</span>${store.mode === 'idb' ? 'IndexedDB' : store.mode === 'ls' ? '보조 저장(localStorage)' : '<span class="warn">저장 안 됨</span>'}</div>${store.err ? `<div class="tiny warn">${esc(store.err)}</div>` : ''}${store.mode !== 'idb' ? `<div class="btns"><button class="b s" onclick="store.retryIdb().then(ok=>{toast(ok?'IndexedDB 다시 연결됨':'아직 안 돼: '+store.err);render()})">IndexedDB 다시 연결</button></div>` : ''}
   <div class="btns"><button class="b s" onclick="sync(true)">지금 동기화</button><button class="b s" onclick="backup()">기록 백업 파일 받기</button></div>
   <div class="tiny" style="margin-top:10px">아이폰은 홈 화면에 추가해서 써야 기기 기록이 안 지워져. 공유 버튼 → 홈 화면에 추가.</div></div>
   <h2>자료 가져오기</h2><div class="box">
@@ -1227,7 +1242,7 @@ async function inflate(ent) {
 }
 async function imgPick(zips) {
   const R = {packs: [], items: [], errors: [], warns: []};
-  if (store.mode !== 'idb') R.errors.push('이 기기는 IndexedDB 저장이 안 돼서 그림을 못 넣어');
+  if (store.mode !== 'idb' && !(await store.retryIdb())) R.errors.push(`이 기기는 지금 IndexedDB 저장이 안 돼서 그림을 못 넣어 (${store.err || '원인 불명'}). 홈 화면 Atlas 앱으로 열었는지, 개인정보 보호 브라우징이 아닌지, 설정 → Safari → '모든 쿠키 차단'이 꺼져 있는지 확인해.`);
   const known = new Set((S.content?.cards || []).map(c => c.id));
   for (const z of zips) {
     try {
@@ -1295,7 +1310,7 @@ async function imgClear() {
   sync();
   setInterval(() => { if (S.logs.some(l => !l._s)) sync(); }, 5 * 60 * 1000);
   window.addEventListener('online', () => sync());
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
+  document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible') { if (store.mode !== 'idb') await store.retryIdb(); sync(); } });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 </script>
