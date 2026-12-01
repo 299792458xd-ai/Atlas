@@ -77,6 +77,7 @@ button.s{padding:6px 10px;min-height:34px;font-size:14px;border-radius:10px}
 .lbody .katex-display>.katex{white-space:normal;max-width:100%}.lbody .katex-display{margin:.4em 0 .8em}
 .lab.w{color:var(--bad)}.lbody p.warnp{font-size:16px;color:var(--sub)}
 .lsub{font-size:16px;color:var(--sub);line-height:1.6;margin:-6px 0 8px;word-break:keep-all}
+.say.sm{min-width:36px;height:30px;font-size:14px;margin-left:6px;vertical-align:middle}
 .say{flex:none;border:0;background:var(--chip);border-radius:99px;min-width:44px;height:36px;font-size:17px;cursor:pointer}
 .note{margin-top:8px;font-size:14px;color:var(--mid);white-space:pre-wrap}
 mark{background:var(--mark);color:inherit;padding:0 2px;border-radius:3px}
@@ -123,7 +124,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-12-02.25';
+const VERSION = '2026-12-02.27';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -395,15 +396,29 @@ function plan() {
   let newSec = doneTodayIds.filter(id => d.sched[id].first === t).reduce((s, id) => s + lessonSec(id, sp), 0);
   const newCap = cap * num('new_share', 0.6); // 새 단원은 예산의 이만큼까지만 — 1·7일 뒤 돌아올 복습 몫을 남겨 둔다
   const fits = cost => sec + cost <= cap && newSec + cost <= newCap;
-  // 목표 새 단원: 밀린 목표(하루 1개 이상 필요)는 무조건, 나머지는 급한 순서로 예산 안에서만
+  // 목표 새 단원: 급한 순서로 예산 안에서만 (기한이 급해도 예산은 넘지 않음 — 늦어지면 목표 칸에 예상 완료일로 보임)
   goals.flatMap(G => G.newToday.map(id => ({id, must: G.perDayNow >= 1, urg: G.perDayNow})))
     .sort((x, y) => (y.must - x.must) || (y.urg - x.urg))
     .forEach(c => {
       if (seen.has(c.id)) return;
       const cost = lessonSec(c.id, sp);
-      if (!c.must && !fits(cost)) return;
+      if (!fits(cost)) return;
       seen.add(c.id); fresh.push(c.id); sec += cost; newSec += cost;
     });
+  // 예산이 남으면 목표 단원을 앞당겨 연다 (급한 목표부터 한 단원씩 돌아가며). 새 단원 몫(new_share)과 하루 예산은 넘지 않음
+  const ahead = [];
+  if (m === 'normal') {
+    const byUrg = [...goals].sort((x, y) => y.perDayNow - x.perDayNow);
+    for (let more = true; more;) {
+      more = false;
+      for (const G of byUrg) {
+        if (G.g.start && t < G.g.start) continue;
+        const next = G.unstarted.find(id => !seen.has(id)); if (!next) continue;
+        const cost = lessonSec(next, sp); if (!fits(cost)) continue;
+        seen.add(next); fresh.push(next); ahead.push(next); sec += cost; newSec += cost; more = true;
+      }
+    }
+  }
   // 목표 없는 책: 예산이 남는 만큼 책마다 하루 1단원씩 다음 단원을 연다 (settings free_skip=ERD,SOC1 처럼 뺄 책 지정)
   const free = [];
   if (m === 'normal') {
@@ -423,7 +438,7 @@ function plan() {
   }
   const probTodo = M.order.filter(id => d.sched[id].sessions).flatMap(id => M.by[id].problems.filter(p => !d.susp.has(p.id) && !d.att.has(p.id)));
   const probRetry = M.order.flatMap(id => M.by[id].problems.filter(p => !d.susp.has(p.id) && d.lastRes(p.id) === 'wrong'));
-  return {t, m, review, overdueHidden: due.length - review.length, fresh, free, goals, sec, probTodo, probRetry, sp};
+  return {t, m, review, overdueHidden: due.length - review.length, fresh, free, ahead, goals, sec, probTodo, probRetry, sp};
 }
 
 /* 기한까지 하루하루 돌려보기: 모든 회차 통과 가정 */
@@ -465,8 +480,11 @@ function simulateAll(horizon) {
         return {o, n, must: left <= 0 || pool / Math.max(left, 1) >= 1, urg: pool / Math.max(left, 1)}; })
       .filter(c => c.n > 0).sort((x, y) => (y.must - x.must) || (y.urg - x.urg))
       .forEach(c => { for (let k = 0; k < c.n && c.o.q.length; k++) { const id = c.o.q[0], cost = lessonSec(id, sp);
-        if (!c.must && (sec + cost > cap || ns + cost > newCap)) return;
+        if (sec + cost > cap || ns + cost > newCap) return;
         c.o.q.shift(); c.o.last = day; news.push(id); sec += cost; ns += cost; if (!c.o.q.length) c.o.done = day; } });
+    if (!rest) { const os = [...Q].sort((x, y) => (y.q.length / Math.max(diffDays(day, y.g.deadline) + 1, 1)) - (x.q.length / Math.max(diffDays(day, x.g.deadline) + 1, 1)));
+      for (let more = true; more;) { more = false; for (const o of os) { if (!o.q.length || (o.g.start && day < o.g.start)) continue; const cost = lessonSec(o.q[0], sp);
+        if (sec + cost > cap || ns + cost > newCap) continue; news.push(o.q.shift()); o.last = day; sec += cost; ns += cost; if (!o.q.length) o.done = day; more = true; } } }
     if (!rest) [...due, ...news].forEach(id => { st[id].L++; st[id].next = addDays(day, IV[Math.min(st[id].L - 1, IV.length - 1)]); });
     days.push({day, min: sec / 60});
     if (sec / 60 > peak) { peak = sec / 60; peakDay = day; }
@@ -707,7 +725,7 @@ function syncLine() {
 }
 function lessonRow(id, kind, sp) {
   const d = derive(), s = d.sched[id], L = M.by[id];
-  const what = kind === 'done' ? `오늘 끝 · 다음 ${s.next ? md(s.next) : '-'}` : kind === 'new' || kind === 'free' ? `새 단원${kind === 'free' ? ' (자유 진도)' : ''} · ${lessonRange(id).slice(0, 2).join(', ') || '교재'} → 학습 → 인출` : `복습 ${s.sessions + 1}회차${s.next < today() ? ` · <span class="warn">${diffDays(s.next, today())}일 밀림</span>` : ''}`;
+  const what = kind === 'done' ? `오늘 끝 · 다음 ${s.next ? md(s.next) : '-'}` : kind === 'new' || kind === 'free' || kind === 'ahead' ? `새 단원${kind === 'free' ? ' (자유 진도)' : kind === 'ahead' ? ' (앞당김)' : ''} · ${lessonRange(id).slice(0, 2).join(', ') || '교재'} → 학습 → 인출` : `복습 ${s.sessions + 1}회차${s.next < today() ? ` · <span class="warn">${diffDays(s.next, today())}일 밀림</span>` : ''}`;
   return `<div class="box row" ${kind === 'done' ? 'style="opacity:.55"' : ''}><div class="grow"><div>${kind === 'done' ? '✓ ' : ''}${esc(L.info.subject)} · ${T(id)}</div><div class="tiny">${what} · ${levelOf(id)} · ${esc(id)}${kind === 'done' ? '' : ` · 약 ${mins(lessonSec(id, sp))}분`}</div></div>
   ${kind === 'done' ? '' : `<button class="b p s" onclick="startReview('${J(id)}')">시작</button>`}</div>`;
 }
@@ -724,7 +742,7 @@ function viewHome() {
     ${p.m === 'normal' ? p.goals.map(G => G.daysLeft > 1 ? `<div class="tiny" style="margin-top:6px">쉬면 「${esc(G.g.name)}」 남은 ${G.unstarted.length + G.startedToday.length}단원을 ${G.daysLeft}일 → ${G.daysLeft - 1}일에 나눠 (하루 ${G.perDayNow.toFixed(2)} → ${G.perDayIfRest.toFixed(2)}개)</div>` : '').join('') : ''}
   </div>`;
   const doneToday = M.order.filter(id => derive().sched[id].sessionToday);
-  const items = [...p.review.map(id => [id, 'review']), ...p.fresh.map(id => [id, p.free.includes(id) ? 'free' : 'new']), ...doneToday.map(id => [id, 'done'])];
+  const items = [...p.review.map(id => [id, 'review']), ...p.fresh.map(id => [id, p.free.includes(id) ? 'free' : p.ahead.includes(id) ? 'ahead' : 'new']), ...doneToday.map(id => [id, 'done'])];
   if (items.length) {
     h += `<h2>오늘 할 일</h2>`;
     const subs = [...new Set(items.map(([id]) => M.by[id].info.subject))];
@@ -829,8 +847,8 @@ function viewSession() {
   const stageLabel = s.kind === 'problem' ? '문제' : s.kind === 'practice' ? (isOx ? '연습 · OX' : '연습 · 단답') : isOx ? '1단계 OX' : '2단계 단답';
   const retry = s.kind !== 'problem' && s.wrongIds.includes(c.id) ? '<span class="tag">다시</span>' : '';
   let h = head(stageLabel, s.i + 1, s.queue.length) + `<div class="box"><div class="tiny">${retry}${c.type ? `<span class="tag">${esc(c.type)}</span>` : ''}${c.needs_original === 'TRUE' ? '<span class="tag">원본 보기</span>' : ''}</div>
-    <div class="q" style="margin-top:6px">${esc(c.question)}</div>${s.kind === 'problem' ? imgTag(c.id) : ''}`;
-  const ans = (body) => `<div class="a">${body}</div>${c.note ? `<div class="note">※ ${esc(c.note)}</div>` : ''}<div class="tiny" style="margin-top:6px">${esc(c.source)}</div>`;
+    <div class="q" style="margin-top:6px">${esc(c.question)}${isEnCard(c) ? enBtn(c.question, 'q') : ''}</div>${s.kind === 'problem' ? imgTag(c.id) : ''}`;
+  const ans = (body) => `<div class="a">${body}${isEnCard(c) ? enBtn(c.answer, 3) : ''}</div>${c.note ? `<div class="note">※ ${esc(c.note)}${isEnCard(c) ? enBtn(c.note, 3) : ''}</div>` : ''}<div class="tiny" style="margin-top:6px">${esc(c.source)}</div>`;
   if (isOx) {
     const right = c.answer.trim().charAt(0).toUpperCase();
     if (s.pick == null) h += `<div class="btns g3"><button class="b" onclick="S.session.pick='O';S.session.shown=true;save();render()">O<span class="kbd">O</span></button><button class="b" onclick="S.session.pick='X';S.session.shown=true;save();render()">X<span class="kbd">X</span></button></div>`;
@@ -1072,8 +1090,17 @@ function vocabSteps(L, p) {
   return steps;
 }
 function ctxHtml(ctx) {
-  return ctx.length ? `<div class="cx"><div class="cxh">문장으로 보기</div>${ctx.map(c => `<div class="cxi"><div class="cxq">${esc(c.question)}</div><details><summary>해석 보기</summary><div>${esc(c.answer)}</div></details></div>`).join('')}</div>` : '';
+  return ctx.length ? `<div class="cx"><div class="cxh">문장으로 보기</div>${ctx.map(c => `<div class="cxi"><div class="cxq">${esc(c.question)}${enBtn(c.question, 2)}</div><details><summary>해석 보기</summary><div>${esc(c.answer)}</div></details></div>`).join('')}</div>` : '';
 }
+// 영어 문장 읽기: 글에서 영어 부분만 뽑는다 (수식·화학식·A/B 자리표시 제외). min = 최소 단어 수
+function enText(t, min = 1) {
+  const s = String(t || '').replace(/\$[^$]*\$/g, ' ');
+  return (s.match(/[A-Za-z][A-Za-z0-9,'’"“”;:!?\-—~ ]*[A-Za-z0-9.!?'’"”]|[A-Za-z]/g) || [])
+    .map(x => x.trim().replace(/[.!?]+$/, '')).filter(x => /[a-z]{2,}/.test(x) && x.split(/\s+/).length >= min).join('. ');
+}
+const enQ = t => enText(t, 3) || enText(t); // 문항: 문장이 있으면 문장만, 없으면 단어
+const enBtn = (t, min = 1) => { const x = min === 'q' ? enQ(t) : enText(t, min); return x ? `<button class="say sm" aria-label="영어 읽기" data-t="${esc(x)}" onclick="event.stopPropagation();say(this.dataset.t)">🔊</button>` : ''; };
+const isEnCard = c => ((M.by[c.lesson_id] || {}).info || {}).subject === '영어';
 const sayBtn = c => /^[A-Za-z]/.test(c.question) ? `<button class="say" aria-label="발음" onclick="say(M.card('${J(c.id)}').question)">🔊</button>` : '';
 function lgo(d) { const s = S.session, n = learnSteps(s.lesson).length; s.lp = Math.max(0, Math.min(n, (s.lp || 0) + d)); s.lpick = null; save(); render(); window.scrollTo(0, 0); }
 function lpick(v) { S.session.lpick = v; save(); render(); }
@@ -1096,7 +1123,7 @@ function noteHtml(n) {
     if (m[1] === '어감') { const t = m[2].match(/^\(([+−\-]|중립)\)\s*(.*)$/); const cls = !t ? '' : t[1] === '+' ? 'pos' : t[1] === '중립' ? '' : 'neg';
       return `<div class="nu"><i>어감</i><span>${t ? `<b class="tone ${cls}">${t[1] === '+' ? '긍정' : t[1] === '중립' ? '중립' : '부정'}</b> ` : ''}${esc(t ? t[2] : m[2])}</span></div>`; }
     if (m[1] === '중요') return `<div class="nu"><i>중요</i><span class="star">${esc(m[2])}</span></div>`;
-    return `<div class="nu${m[1] === '함정' ? ' trap' : m[1] === 'V포인트' ? ' vp' : ''}"><i>${m[1]}</i><span>${esc(m[2])}</span></div>`; }).join('');
+    return `<div class="nu${m[1] === '함정' ? ' trap' : m[1] === 'V포인트' ? ' vp' : ''}"><i>${m[1]}</i><span>${esc(m[2])}${/^(기출|예문|영영)$/.test(m[1]) ? enBtn(m[2], 3) : ''}</span></div>`; }).join('');
 }
 function viewLearn(s) {
   const L = M.by[s.lesson], steps = learnSteps(s.lesson), n = steps.length, i = s.lp || 0, rg = lessonRange(s.lesson);
