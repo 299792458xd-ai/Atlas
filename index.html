@@ -123,7 +123,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-12-01.22';
+const VERSION = '2026-12-02.24';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -142,7 +142,7 @@ function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 
 /* ---------- 기기 저장소: IndexedDB → 안 되면 localStorage → 그것도 안 되면 메모리 ---------- */
 const store = (() => {
-  const mem = {}; let dbp = null, mode = 'idb', lastErr = '';
+  const mem = {}; let dbp = null, mode = window.indexedDB ? 'idb' : (('caches' in window) ? 'cache' : 'ls'), lastErr = window.indexedDB ? '' : '이 브라우저는 IndexedDB가 없음';
   function open() {
     if (dbp) return dbp;
     dbp = new Promise((res, rej) => {
@@ -167,13 +167,18 @@ const store = (() => {
     throw err;
   }
   const lsKey = k => 'atlas_kv_' + k;
+  // IndexedDB가 아예 없는 기기(아이폰 차단 모드 등): 캐시 저장소(Cache Storage)에 JSON으로 저장
+  const cacheOK = () => { try { return 'caches' in window && !!window.caches; } catch (e) { return false; } };
+  const kvReq = k => new Request(location.origin + '/__atlas_kv/' + encodeURIComponent(k));
+  async function cachePut(k, v) { const c = await caches.open('atlas-kv'); if (v == null) await c.delete(kvReq(k)); else await c.put(kvReq(k), new Response(JSON.stringify(v), {headers: {'content-type': 'application/json'}})); }
   function lsRead(k) { const v = localStorage.getItem(lsKey(k)); return v == null ? undefined : JSON.parse(v); }
   function fail(e) { lastErr = (e && (e.name || '') + ' ' + (e.message || '')).trim() || String(e); }
   async function get(k) {
     if (mode === 'idb') {
       try { return await tx(d => new Promise((res, rej) => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); })); }
-      catch (e) { fail(e); mode = 'ls'; }
+      catch (e) { fail(e); mode = cacheOK() ? 'cache' : 'ls'; }
     }
+    if (mode === 'cache') { try { const r = await (await caches.open('atlas-kv')).match(kvReq(k)); if (r) return await r.json(); try { return lsRead(k); } catch (e) { return undefined; } } catch (e) { fail(e); mode = 'ls'; } }
     if (mode === 'ls') { try { return lsRead(k); } catch (e) { fail(e); mode = 'mem'; } }
     return mem[k];
   }
@@ -181,8 +186,9 @@ const store = (() => {
     if (!noMem) mem[k] = v;
     if (mode === 'idb') {
       try { return await tx(d => new Promise((res, rej) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('abort')); })); }
-      catch (e) { fail(e); mode = 'ls'; for (const key in mem) { try { localStorage.setItem(lsKey(key), JSON.stringify(mem[key])); } catch (x) {} } }
+      catch (e) { fail(e); mode = cacheOK() ? 'cache' : 'ls'; for (const key in mem) { try { if (mode === 'cache') await cachePut(key, mem[key]); else localStorage.setItem(lsKey(key), JSON.stringify(mem[key])); } catch (x) {} } }
     }
+    if (mode === 'cache') { try { if (v instanceof Blob) throw new Error('blob'); await cachePut(k, v); return; } catch (e) { if (String(e.message) !== 'blob') { fail(e); mode = 'ls'; } else return; } }
     if (mode === 'ls') { try { localStorage.setItem(lsKey(k), JSON.stringify(v)); return; } catch (e) { fail(e); mode = 'mem'; } }
   }
   // 아이폰은 IndexedDB가 잠깐 끊겼다가 돌아오는 일이 잦다. 한 번 실패했다고 영영 보조 저장으로 두지 말고 다시 시도한다
@@ -195,8 +201,10 @@ const store = (() => {
       const prev = mode; mode = 'idb';
       // 보조 저장에 있던 것들을 IndexedDB로 되돌려 놓는다
       const keys = new Set(Object.keys(mem));
+      if (prev === 'cache') { try { for (const r of await (await caches.open('atlas-kv')).keys()) keys.add(decodeURIComponent(new URL(r.url).pathname.split('/__atlas_kv/')[1] || '')); } catch (e) {} }
       if (prev === 'ls') { try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('atlas_kv_')) keys.add(k.slice(9)); } } catch (e) {} }
-      for (const k of keys) { let v = mem[k]; if (v === undefined && prev === 'ls') { try { v = lsRead(k); } catch (e) {} } if (v !== undefined) await set(k, v, true); }
+      for (const k of keys) { let v = mem[k]; if (v === undefined && prev === 'ls') { try { v = lsRead(k); } catch (e) {} }
+        if (v === undefined && prev === 'cache') { try { const r = await (await caches.open('atlas-kv')).match(kvReq(k)); if (r) v = await r.json(); } catch (e) {} } if (v !== undefined) await set(k, v, true); }
       lastErr = ''; return true;
     } catch (e) { fail(e); return false; }
   }
@@ -609,7 +617,7 @@ function rate(result, cause) {
 function nextStage() {
   const s = S.session, L = M.by[s.lesson];
   if (s.stage === 'ox') { s.stage = 'short'; s.queue = orderCards(L.short); s.i = 0; if (s.queue.length) return; }
-  if (s.stage === 'short') { s.stage = 'blank'; s.queue = []; s.i = 0; s.blankT0 = Date.now(); s.blankShow = false; if (L.prompt) return; }
+  if (s.stage === 'short') { s.stage = 'blank'; s.queue = []; s.i = 0; s.blankT0 = Date.now(); s.blankShow = false; s.blankHint = false; if (L.prompt) return; }
   if (s.stage === 'blank') finishReview(null);
 }
 function finishReview(rateV) {
@@ -618,11 +626,23 @@ function finishReview(rateV) {
   // 백지가 없는 단원(어휘 등)은 이번 회차 첫 시도 정답률로 판정 (애매 = 0.5)
   const firsts = Object.values(s.first || {}), byFirst = firsts.length ? firsts.reduce((a, x) => a + (x === 'correct' ? 1 : x === 'hard' ? .5 : 0), 0) / firsts.length : null;
   const useBlank = checks.length && L.prompt;
-  const r = rateV != null ? rateV : useBlank ? checks.filter(c => s.checks[c.id]).length / checks.length : byFirst; // null = 채점할 문항 없음
+  let r = rateV != null ? rateV : useBlank ? checks.filter(c => s.checks[c.id]).length / checks.length : byFirst; // null = 채점할 문항 없음
   s.rateKind = rateV != null || useBlank ? 'blank' : 'first';
+  // 키워드 힌트를 보고 쓴 백지는 독립 인출이 아니라서 승급은 안 함 (단계 유지). 강등 판정은 그대로
+  s.hinted = !!(useBlank && s.blankHint && r != null);
+  if (s.hinted) { s.rawRate = r; r = Math.min(r, num('pass_rate', .8) - 0.01); }
+  // 포인트별 상태: 이번 회차 첫 시도(OX·단답) + 백지 체크
+  s.pointStat = Object.values(L.points).map(pt => {
+    const fr = Object.keys(s.first || {}).filter(id => (M.card(id) || {}).point_id === pt.id).map(id => s.first[id]);
+    const ck = useBlank ? checks.filter(c => c.point_id === pt.id) : [];
+    if (!fr.length && !ck.length) return null;
+    const bad = fr.includes('wrong') || ck.some(c => !s.checks[c.id]);
+    const mid = fr.includes('hard') || (s.hinted && ck.length);
+    return {t: pt.question || (pt.keywords || '').split(' | ')[0] || String(pt.answer || pt.id).replace(/\$[^$]*\$/g, '').slice(0, 24) + '…', st: bad ? 'bad' : mid ? 'mid' : 'ok'};
+  }).filter(Boolean);
   snap();
   const l = addLog({type: 'session', lesson_id: s.lesson, stage: 'blank', result: r == null ? '' : r.toFixed(2), ms: s.blankT0 ? Date.now() - s.blankT0 : '',
-    note: `ox ${s.stats.ox[0]}/${s.stats.ox[0] + s.stats.ox[1]} · short ${s.stats.short[0]}/${s.stats.short[0] + s.stats.short[1]} · ${Math.round((Date.now() - s.startTs) / 60000)}분`});
+    note: `${s.hinted ? '힌트 · ' : ''}ox ${s.stats.ox[0]}/${s.stats.ox[0] + s.stats.ox[1]} · short ${s.stats.short[0]}/${s.stats.short[0] + s.stats.short[1]} · ${Math.round((Date.now() - s.startTs) / 60000)}분`});
   s.lastLog = l.log_id; s.stage = 'done'; s.rate = r; S.blankText = '';
   save(); sync(); render();
 }
@@ -765,6 +785,14 @@ function typeset() {
     renderMathInElement($app, {delimiters: [{left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false}], throwOnError: false, ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'input']});
   } catch (e) {}
 }
+function viewPointStat(ps) {
+  if (!ps || !ps.length) return '';
+  const weak = ps.filter(p => p.st !== 'ok').sort((a, b) => (a.st === 'bad' ? 0 : 1) - (b.st === 'bad' ? 0 : 1)), ok = ps.length - weak.length;
+  if (!weak.length) return `<div class="tiny" style="margin-top:8px">포인트 ${ps.length}개 모두 꺼냄</div>`;
+  return `<div style="margin-top:10px"><div class="sub">포인트별 (잘 꺼낸 것 ${ok}/${ps.length})</div>` +
+    weak.map(p => `<div style="margin-top:4px">${p.st === 'bad' ? '<b class="warn">✗</b>' : '<b>△</b>'} ${esc(p.t)}</div>`).join('') +
+    `<div class="tiny" style="margin-top:4px">✗ 틀렸거나 백지에서 못 씀 · △ 애매했거나 힌트 보고 씀</div></div>`;
+}
 function viewSession() {
   const s = S.session;
   const head = (label, n, tot) => `<div class="row sub" style="margin-bottom:6px"><span class="grow">${s.kind === 'review' ? T(s.lesson) : esc(s.title)} · ${label}</span>${tot ? `<span>${n}/${tot}</span>` : ''}<button class="b s" style="margin-left:8px" onclick="go('home')">나가기</button></div>`;
@@ -773,8 +801,10 @@ function viewSession() {
     if (s.kind === 'problem') return head('끝') + `<div class="box"><div style="font-size:20px;font-weight:700">문제 끝</div><div class="sub">맞음 ${s.stats.ok} · 틀림 ${s.stats.bad}</div><div class="btns"><button class="b" onclick="undo()" ${s.hist.length ? '' : 'disabled'}>마지막 되돌리기</button><button class="b p" onclick="endSession()">홈으로</button></div></div>`;
     const sc = derive().sched[s.lesson];
     return head('끝') + `<div class="box"><div style="font-size:20px;font-weight:700">회차 끝</div>
-      <div class="sub">${s.rate == null ? '채점할 문항이 없어 미측정 (복습 단계는 그대로)' : `${s.rateKind === 'first' ? '첫 시도 정답률' : '백지'} ${Math.round(s.rate * 100)}%`} · ${levelOf(s.lesson)} · OX ${s.stats.ox[0]}/${s.stats.ox[0] + s.stats.ox[1]} · 단답 ${s.stats.short[0]}/${s.stats.short[0] + s.stats.short[1]}</div>
+      <div class="sub">${s.rate == null ? '채점할 문항이 없어 미측정 (복습 단계는 그대로)' : `${s.rateKind === 'first' ? '첫 시도 정답률' : s.hinted ? '백지(힌트)' : '백지'} ${Math.round((s.hinted ? s.rawRate : s.rate) * 100)}%`} · ${levelOf(s.lesson)} · OX ${s.stats.ox[0]}/${s.stats.ox[0] + s.stats.ox[1]} · 단답 ${s.stats.short[0]}/${s.stats.short[0] + s.stats.short[1]}</div>
       <div style="margin-top:8px">다음 복습: <b>${sc.next ? sc.next : '-'}</b>${sc.next ? ` (${diffDays(today(), sc.next)}일 뒤)` : ''}</div>
+      ${s.hinted ? `<div class="tiny" style="margin-top:6px">키워드 힌트를 봐서 이번엔 단계 유지. 다음엔 힌트 없이.</div>` : ''}
+      ${viewPointStat(s.pointStat)}
       ${s.wrongIds.length ? `<div class="tiny" style="margin-top:6px">이번에 틀렸던 카드 ${s.wrongIds.length}개는 다음 회차 앞쪽에 나와.</div>` : ''}
       <div class="btns"><button class="b" onclick="undo()" ${s.hist.length ? '' : 'disabled'}>결과 되돌리기</button><button class="b p" onclick="endSession()">홈으로</button></div></div>`;
   }
@@ -784,7 +814,9 @@ function viewSession() {
     let h = head('3단계 백지') + `<div class="box"><div class="q">${esc(L.prompt?.question || '이 단원을 아무것도 보지 말고 설명해 봐.')}</div>
       <div class="tiny" style="margin-top:6px">종이에 써도 되고 여기 써도 돼. 여기 쓴 글은 저장 안 돼.</div>
       <textarea id="blankText" style="margin-top:10px" placeholder="생각나는 대로">${esc(S.blankText)}</textarea>`;
-    if (!s.blankShow) return h + `<div class="btns"><button class="b p" onclick="S.session.blankShow=true;save();render()">체크리스트 보기<span class="kbd">Space</span></button></div></div>`;
+    const hints = Object.values(L.points).filter(pt => checks.some(c => c.point_id === pt.id)).map(pt => pt.question || (pt.keywords || '').split(' | ')[0]).filter(Boolean);
+    if (s.blankHint) h += `<div class="note" style="margin-top:8px">힌트: ${hints.map(esc).join(' · ')}</div>`;
+    if (!s.blankShow) return h + `<div class="btns">${!s.blankHint && hints.length ? `<button class="b" onclick="snap();S.session.blankHint=true;save();render()">키워드 힌트</button>` : ''}<button class="b p" onclick="S.session.blankShow=true;save();render()">체크리스트 보기<span class="kbd">Space</span></button></div></div>`;
     h += `</div><div class="box"><div class="sub">써낸 것만 체크해</div>`;
     checks.forEach(c => {
       const pt = L.points[c.point_id];
@@ -878,7 +910,7 @@ function viewSet() {
   return viewSetup().replace('처음 설정', '설정') + `<div class="box"><div class="row"><span class="grow">사이트 버전</span><b>${VERSION}</b></div><div class="row"><span class="grow">이 기기 이름</span><b>${esc(cfg.device)}</b></div>
   <div class="row"><span class="grow">기기에 있는 기록</span>${S.logs.length}개</div><div class="row"><span class="grow">안 올라간 기록</span>${pending}개</div>
   <div class="row"><span class="grow">카드</span>${(S.content?.cards || []).length}줄</div>
-  <div class="row"><span class="grow">기기 저장 방식</span>${store.mode === 'idb' ? 'IndexedDB' : store.mode === 'ls' ? '보조 저장(localStorage)' : '<span class="warn">저장 안 됨</span>'}</div>${store.err ? `<div class="tiny warn">${esc(store.err)}</div>` : ''}${store.mode !== 'idb' ? `<div class="btns"><button class="b s" onclick="store.retryIdb().then(ok=>{toast(ok?'IndexedDB 다시 연결됨':'아직 안 돼: '+store.err);render()})">IndexedDB 다시 연결</button></div>` : ''}
+  <div class="row"><span class="grow">기기 저장 방식</span>${store.mode === 'idb' ? 'IndexedDB' : store.mode === 'cache' ? '캐시 저장소 (IndexedDB 대신)' : store.mode === 'ls' ? '보조 저장(localStorage)' : '<span class="warn">저장 안 됨</span>'}</div>${store.err ? `<div class="tiny warn">${esc(store.err)}</div>` : ''}<div class="tiny" style="margin-top:6px">진단: IndexedDB ${window.indexedDB ? '있음' : '없음'} · 캐시 저장소 ${hasCaches() ? '있음' : '없음'} · ${matchMedia('(display-mode: standalone)').matches || navigator.standalone ? '홈 화면 앱' : '브라우저'} · ${esc((navigator.userAgent.match(/OS [\d_]+/) || [''])[0].replace(/_/g, '.'))} · 그림 저장: ${store.mode === 'idb' ? 'IndexedDB' : hasCaches() ? '캐시 저장소' : '불가'}</div>${store.mode !== 'idb' ? `<div class="btns"><button class="b s" onclick="store.retryIdb().then(ok=>{toast(ok?'IndexedDB 다시 연결됨':'아직 안 돼: '+store.err);render()})">IndexedDB 다시 연결</button></div>` : ''}
   <div class="btns"><button class="b s" onclick="sync(true)">지금 동기화</button><button class="b s" onclick="backup()">기록 백업 파일 받기</button></div>
   <div class="tiny" style="margin-top:10px">아이폰은 홈 화면에 추가해서 써야 기기 기록이 안 지워져. 공유 버튼 → 홈 화면에 추가.</div></div>
   <h2>자료 가져오기</h2><div class="box">
@@ -1205,6 +1237,20 @@ function supplementRows(data, file) {
 
 /* ---------- 그림 묶음 (zip) : 기기에만 저장, 시트·깃허브로 안 감 ---------- */
 const IMG = {idx: {}, urls: {}};
+// 그림 저장소: IndexedDB가 되면 그걸, 없으면(아이폰 차단 모드 등) 캐시 저장소(Cache Storage)를 쓴다
+const hasCaches = () => { try { return 'caches' in window && !!window.caches; } catch (e) { return false; } };
+const imgStoreOK = () => store.mode === 'idb' || hasCaches();
+const imgReq = k => new Request(location.origin + '/__atlas_img/' + encodeURIComponent(k));
+async function imgPut(k, blob) {
+  if (store.mode === 'idb') return store.set('img:' + k, blob, true);
+  const c = await caches.open('atlas-img');
+  if (blob) await c.put(imgReq(k), new Response(blob, {headers: {'content-type': blob.type || 'image/jpeg'}})); else await c.delete(imgReq(k));
+}
+async function imgGet(k) {
+  if (store.mode === 'idb') { const b = await store.get('img:' + k); if (b) return b; }
+  if (!hasCaches()) return null;
+  const r = await (await caches.open('atlas-img')).match(imgReq(k)); return r ? r.blob() : null;
+}
 let IMGIMP = null;
 const imgKey = it => it.kind === 'fig' || it.kind === 'draw' ? it.id + '#fig' : it.id;
 function imgTag(id) { const m = IMG.idx[id]; return m && m.file ? `<img class="fig" style="margin-top:10px;cursor:zoom-in" data-img="${esc(id)}" alt="" onclick="zoomImg(this.src)">` : ''; }
@@ -1216,7 +1262,7 @@ function figHtml(pid) {
 async function hydrateImgs() {
   for (const el of document.querySelectorAll('img[data-img]')) {
     const id = el.dataset.img;
-    try { if (!IMG.urls[id]) { const b = await store.get('img:' + id); if (!b) continue; IMG.urls[id] = URL.createObjectURL(b); } el.src = IMG.urls[id]; } catch (e) {}
+    try { if (!IMG.urls[id]) { const b = await imgGet(id); if (!b) continue; IMG.urls[id] = URL.createObjectURL(b); } el.src = IMG.urls[id]; } catch (e) {}
   }
 }
 async function unzip(file) {
@@ -1242,7 +1288,8 @@ async function inflate(ent) {
 }
 async function imgPick(zips) {
   const R = {packs: [], items: [], errors: [], warns: []};
-  if (store.mode !== 'idb' && !(await store.retryIdb())) R.errors.push(`이 기기는 지금 IndexedDB 저장이 안 돼서 그림을 못 넣어 (${store.err || '원인 불명'}). 홈 화면 Atlas 앱으로 열었는지, 개인정보 보호 브라우징이 아닌지, 설정 → Safari → '모든 쿠키 차단'이 꺼져 있는지 확인해.`);
+  if (store.mode !== 'idb') await store.retryIdb();
+  if (!imgStoreOK()) R.errors.push(`이 기기는 지금 IndexedDB 저장이 안 돼서 그림을 못 넣어 (${store.err || '원인 불명'}). 홈 화면 Atlas 앱으로 열었는지, 개인정보 보호 브라우징이 아닌지, 설정 → Safari → '모든 쿠키 차단'이 꺼져 있는지 확인해.`);
   const known = new Set((S.content?.cards || []).map(c => c.id));
   for (const z of zips) {
     try {
@@ -1272,7 +1319,7 @@ function imgImportView() {
     <div style="margin-top:6px">문제 ${R.nProb} · 포인트 그림 ${R.nFig} · 그려볼 그림 설명 ${R.nDraw}</div>
     ${e.length ? `<div class="warn tiny" style="margin-top:6px">오류 ${e.length}개 (이 항목만 빼고 넣어): ${e.slice(0, 10).map(esc).join(' / ')}${e.length > 10 ? ' …' : ''}</div>` : '<div class="okc tiny" style="margin-top:6px">검사 통과</div>'}
     ${w.length ? `<div class="tiny" style="margin-top:6px;color:var(--mid)">참고 ${w.length}개: ${w.slice(0, 6).map(esc).join(' / ')}${w.length > 6 ? ' …' : ''}</div>` : ''}
-    <div class="btns"><button class="b s" onclick="IMGIMP=null;render()">취소</button><button class="b s p" onclick="imgSave()" ${!R.items.length || store.mode !== 'idb' ? 'disabled' : ''}>이 기기에 넣기</button></div></div>`;
+    <div class="btns"><button class="b s" onclick="IMGIMP=null;render()">취소</button><button class="b s p" onclick="imgSave()" ${!R.items.length || !imgStoreOK() ? 'disabled' : ''}>이 기기에 넣기</button></div></div>`;
 }
 async function imgSave() {
   const R = IMGIMP; if (!R) return;
@@ -1280,7 +1327,7 @@ async function imgSave() {
   try {
     for (const x of R.items) {
       const k = imgKey(x.it);
-      if (x.ent) { await store.set('img:' + k, new Blob([await inflate(x.ent)], {type: x.type}), true); if (IMG.urls[k]) { URL.revokeObjectURL(IMG.urls[k]); delete IMG.urls[k]; } }
+      if (x.ent) { await imgPut(k, new Blob([await inflate(x.ent)], {type: x.type})); if (IMG.urls[k]) { URL.revokeObjectURL(IMG.urls[k]); delete IMG.urls[k]; } }
       IMG.idx[k] = {kind: x.it.kind, file: !!x.ent, caption: x.it.caption || '', draw: x.it.draw || '', src: x.it.src || ''}; n++;
       if (n % 50 === 0) await store.set('imgIndex', IMG.idx);
     }
@@ -1290,7 +1337,7 @@ async function imgSave() {
 }
 async function imgClear() {
   if (!confirm('이 기기에 넣은 그림을 전부 지울까? (카드·기록은 그대로)')) return;
-  for (const k of Object.keys(IMG.idx)) { try { await store.set('img:' + k, null, true); } catch (e) {} }
+  for (const k of Object.keys(IMG.idx)) { try { await imgPut(k, null); } catch (e) {} }
   IMG.idx = {}; IMG.urls = {}; await store.set('imgIndex', {}); render(); toast('지웠어');
 }
 
