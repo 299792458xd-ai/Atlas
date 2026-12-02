@@ -41,6 +41,7 @@ button.s{padding:6px 10px;min-height:34px;font-size:14px;border-radius:10px}
 .ok{border-color:var(--ok)!important;color:var(--ok)!important}
 .mid{border-color:var(--mid)!important;color:var(--mid)!important}
 .bad{border-color:var(--bad)!important;color:var(--bad)!important}
+.psg{font-size:15px;line-height:1.65;white-space:pre-wrap;background:var(--bg);border-radius:10px;padding:12px 14px;margin-top:8px;max-height:46vh;overflow:auto}.pre .psg{background:var(--card,#fff)}
 .q{font-size:18px;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere}
 .a{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line);white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere}
 .pt{white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;line-height:1.6}
@@ -77,6 +78,7 @@ button.s{padding:6px 10px;min-height:34px;font-size:14px;border-radius:10px}
 .lbody .katex-display>.katex{white-space:normal;max-width:100%}.lbody .katex-display{margin:.4em 0 .8em}
 .lab.w{color:var(--bad)}.lbody p.warnp{font-size:16px;color:var(--sub)}
 .lsub{font-size:16px;color:var(--sub);line-height:1.6;margin:-6px 0 8px;word-break:keep-all}
+.lbody p.en{margin:14px 0 2px;font-size:17px;line-height:1.55}.lbody p.ko{margin:0 0 4px;color:var(--sub);font-size:15px}.lbody p.lab2{margin-top:14px;font-size:13px;font-weight:700;color:var(--sub)}
 .say.sm{min-width:36px;height:30px;font-size:14px;margin-left:6px;vertical-align:middle}
 .say{flex:none;border:0;background:var(--chip);border-radius:99px;min-width:44px;height:36px;font-size:17px;cursor:pointer}
 .note{margin-top:8px;font-size:14px;color:var(--mid);white-space:pre-wrap}
@@ -124,7 +126,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-12-02.27';
+const VERSION = '2026-12-02.29';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -698,6 +700,7 @@ function render() {
   typeset(); hydrateImgs();
   const f = document.getElementById('flagNote'); if (f) f.focus();
   const ta = document.getElementById('blankText'); if (ta) ta.oninput = () => { S.blankText = ta.value; };
+  const uq = document.getElementById('uq'); if (uq) { uq.value = S.uqv || ''; unitFilter(); }
 }
 const T = id => esc(M.by[id]?.info.title || id);
 // onclick 안에 넣는 ID: 영문·숫자·-_ 외 문자는 버린다 (시트 내용이 코드로 실행되지 않게)
@@ -768,24 +771,46 @@ function viewHome() {
   }
   return h + syncLine();
 }
+const BOOKN = {EGRM: '스타트 문법', EVOC: 'V단어', ERD: '독해(ALL IN ONE·유형)', EGI: '영어 기출', KGOS: '고전시가', KGRM: '문법', KLIT: '문학 개념', KVOC: '어휘', MALG: '대수', MCAL: '미적분Ⅰ', MSTA: '확률과 통계', MCM1: '공통수학1', MCM2: '공통수학2', MGEO: '중학 도형', SCI1: '통합과학1', SCI2: '통합과학2', SOC1: '통합사회1', SOC2: '통합사회2'};
+const bookOf = id => (M.by[id].info.book || String(id).split('-')[0]);
+function unitFilter() {
+  S.uqv = document.getElementById('uq')?.value || ''; const q = S.uqv.trim().toLowerCase().split(/\s+/).filter(Boolean), sub = S.usub || '';
+  document.querySelectorAll('#ulist .ubox').forEach(b => { b.style.display = (!sub || b.dataset.s === sub) && q.every(w => b.dataset.k.includes(w)) ? '' : 'none'; });
+  document.querySelectorAll('#ulist details').forEach(dt => { const n = [...dt.querySelectorAll('.ubox')].filter(b => b.style.display !== 'none').length; dt.style.display = n ? '' : 'none'; dt.querySelector('.ucnt').textContent = n; if (q.length) dt.open = true; });
+  try { localStorage.setItem('atlas_usub', sub); } catch (e) {}
+}
 function viewAll() {
-  const d = derive(), sp = speeds(); let h = '<h2>전체 단원</h2>';
-  M.order.forEach(id => {
-    const s = d.sched[id], L = M.by[id];
-    const st = `${levelOf(id)}${s.sessions ? ` · ${s.sessions}회차 · 다음 ${s.next ? md(s.next) : '-'}` : ''}`;
-    const solved = L.problems.filter(p => d.att.has(p.id)).length;
-    h += `<div class="box"><div class="row"><div class="grow"><div>${T(id)}</div><div class="tiny">${esc(id)} · ${st} · 문제 ${solved}/${L.problems.length} · 약 ${mins(lessonSec(id, sp))}분</div></div></div>
+  const d = derive(), sp = speeds();
+  if (S.usub == null) { try { S.usub = localStorage.getItem('atlas_usub') || ''; } catch (e) { S.usub = ''; } }
+  const subs = S.subs = [...new Set(M.order.map(id => M.by[id].info.subject))];
+  let h = `<h2>전체 단원</h2><input type="text" id="uq" placeholder="단원 검색 (예: 수열, 관계사, 2027 수능)" oninput="unitFilter()" style="margin:6px 0">
+    <div class="btns" style="flex-wrap:wrap">${['', ...subs].map((x, i) => `<button class="b s${(S.usub || '') === x ? ' p' : ''}" onclick="S.usub=${i ? `S.subs[${i - 1}]` : "''"};render()">${esc(x || '전체')}</button>`).join('')}</div><div id="ulist">`;
+  const groups = {}; M.order.forEach(id => (groups[bookOf(id)] = groups[bookOf(id)] || []).push(id));
+  Object.entries(groups).forEach(([bk, ids]) => {
+    const sub = M.by[ids[0]].info.subject, done = ids.filter(id => d.sched[id].sessions).length;
+    h += `<details${ids.includes(S.prac) ? ' open' : ''}><summary class="box" style="cursor:pointer;list-style:none"><b>${esc(BOOKN[bk] || bk)}</b> <span class="tiny">${esc(sub)} · <span class="ucnt">${ids.length}</span>단원 · 시작 ${done}</span></summary>`;
+    ids.forEach(id => {
+      const s = d.sched[id], L = M.by[id];
+      const st = `${levelOf(id)}${s.sessions ? ` · ${s.sessions}회차 · 다음 ${s.next ? md(s.next) : '-'}` : ''}`;
+      const solved = L.problems.filter(p => d.att.has(p.id)).length;
+      const key = [id, L.info.title, L.info.subject, BOOKN[bk] || bk, ...Object.values(L.points).map(p => p.question || ''), ...Object.values(L.points).map(p => p.keywords || '')].join(' ').toLowerCase();
+      h += `<div class="box ubox" data-s="${esc(L.info.subject)}" data-k="${esc(key)}"><div class="row"><div class="grow"><div>${T(id)}</div><div class="tiny">${esc(id)} · ${st} · 문제 ${solved}/${L.problems.length} · 약 ${mins(lessonSec(id, sp))}분</div></div></div>
     <div class="tiny">${esc(L.info.subject)}${lessonRange(id).length ? ' · ' + lessonRange(id).slice(0, 2).map(esc).join(', ') : ''}</div>
     ${S.prac === id ? `<div class="btns"><button class="b s" onclick="practiceLesson('${J(id)}','ox')">OX만</button><button class="b s" onclick="practiceLesson('${J(id)}','short')">단답만</button><button class="b s" onclick="practiceLesson('${J(id)}','all')">전체</button><button class="b s" onclick="S.prac=null;render()">취소</button></div>` : ''}
     <div class="btns"><button class="b s" onclick="startReview('${J(id)}')">회차 시작</button><button class="b s" onclick="startReview('${J(id)}', true)">학습 화면</button><button class="b s" onclick="S.prac='${J(id)}';render()">연습</button>${s.sessions || solved ? `<button class="b s bad" onclick="resetLesson('${J(id)}')">초기화</button>` : ''}<button class="b s" onclick="startProblems(M.by['${J(id)}'].problems.filter(p=>!derive().susp.has(p.id)).map(p=>p.id),M.by['${J(id)}'].info.title+' 문제')">문제 풀기</button></div></div>`;
+    });
+    h += '</details>';
   });
-  return h;
+  return h + '</div>';
 }
 function cardTools(c) {
   if (S.flagFor === c.id) return `<div style="margin-top:10px"><input type="text" id="flagNote" placeholder="뭐가 이상해? (짧게)" onkeydown="if(event.key==='Enter')flagSave('${J(c.id)}')"><div class="tool"><button class="b s" onclick="S.flagFor=null;render()">취소</button><button class="b s p" onclick="flagSave('${J(c.id)}')">표시 저장</button></div></div>`;
   const d = derive();
   return `<div class="tool"><button class="b s" onclick="undo()" ${S.session.hist.length ? '' : 'disabled'}>되돌리기</button><button class="b s" onclick="S.flagFor='${J(c.id)}';render()">${d.flags.has(c.id) ? '표시됨 ✓' : '이상함 표시'}</button><button class="b s" onclick="suspendCard('${J(c.id)}')">빼기</button></div>`;
 }
+// 기출 카드: 질문 앞에 지문이 붙어 있으면(빈 줄로 구분) 지문을 작은 글씨 박스로
+function psgSplit(t) { t = String(t || ''); const i = t.lastIndexOf('\n\n'); return i > 0 && /[A-Za-z]{3,}.*[A-Za-z]{3,}/.test(t.slice(0, i)) && t.slice(0, i).length > 150 ? [t.slice(0, i), t.slice(i + 2)] : null; }
+const psgHtml = t => `<div class="psg">${esc(t).replace(/‹(.*?)›/g, '<u>$1</u>')}</div>`;
 function hl(text, kws) {
   // 수식($...$) 안에는 강조를 넣지 않는다 (넣으면 수식이 안 그려짐)
   const ks = (kws || '').split('|').map(k => k.trim()).filter(Boolean).sort((a, b) => b.length - a.length);
@@ -847,7 +872,7 @@ function viewSession() {
   const stageLabel = s.kind === 'problem' ? '문제' : s.kind === 'practice' ? (isOx ? '연습 · OX' : '연습 · 단답') : isOx ? '1단계 OX' : '2단계 단답';
   const retry = s.kind !== 'problem' && s.wrongIds.includes(c.id) ? '<span class="tag">다시</span>' : '';
   let h = head(stageLabel, s.i + 1, s.queue.length) + `<div class="box"><div class="tiny">${retry}${c.type ? `<span class="tag">${esc(c.type)}</span>` : ''}${c.needs_original === 'TRUE' ? '<span class="tag">원본 보기</span>' : ''}</div>
-    <div class="q" style="margin-top:6px">${esc(c.question)}${isEnCard(c) ? enBtn(c.question, 'q') : ''}</div>${s.kind === 'problem' ? imgTag(c.id) : ''}`;
+    ${(() => { const sp = isEnCard(c) && psgSplit(c.question); return sp ? psgHtml(sp[0]) + `<div class="q" style="margin-top:6px">${esc(sp[1])}${enBtn(sp[0], 3)}</div>` : `<div class="q" style="margin-top:6px">${esc(c.question)}${isEnCard(c) ? enBtn(c.question, 'q') : ''}</div>`; })()}${s.kind === 'problem' ? imgTag(c.id) : ''}`;
   const ans = (body) => `<div class="a">${body}${isEnCard(c) ? enBtn(c.answer, 3) : ''}</div>${c.note ? `<div class="note">※ ${esc(c.note)}${isEnCard(c) ? enBtn(c.note, 3) : ''}</div>` : ''}<div class="tiny" style="margin-top:6px">${esc(c.source)}</div>`;
   if (isOx) {
     const right = c.answer.trim().charAt(0).toUpperCase();
@@ -1066,7 +1091,7 @@ async function importSend() {
 /* ---------- 학습 단계: 포인트 하나씩 (먼저 맞혀보기 → 설명 → 다음) ---------- */
 function learnSteps(id) {
   const L = M.by[id], pts = Object.values(L.points);
-  const vocab = !L.prompt && !L.checks.length;
+  const vocab = !L.prompt && !L.checks.length && !L.short.some(c => c.type === '해석');
   if (vocab) return pts.flatMap(p => vocabSteps(L, p));
   return pts.map(p => {
     const short = L.short.filter(c => c.point_id === p.id), ox = L.ox.filter(c => c.point_id === p.id);
@@ -1106,6 +1131,15 @@ function lgo(d) { const s = S.session, n = learnSteps(s.lesson).length; s.lp = M
 function lpick(v) { S.session.lpick = v; save(); render(); }
 function bodyHtml(st) {
   const t = String(st.p.answer || '');
+  // 기출 지문: "영어 문장\n→ 해석" 줄 쌍
+  if (/^→ /m.test(t)) {
+    const [head, ...rest] = t.split(/\n\n/); const body = rest.join('\n\n');
+    return `<p class="lead">${esc(head)}</p>` + body.split('\n').filter(Boolean).map(line =>
+      /^→ /.test(line) ? `<p class="ko">${esc(line.slice(2))}</p>`
+      : /^\[[^\]]+\]$/.test(line) ? `<p class="lab2">${esc(line.slice(1, -1))}</p>`
+      : /^\*/.test(line) ? `<p class="tiny">${esc(line)}</p>`
+      : `<p class="en">${esc(line).replace(/‹(.*?)›/g, '<u>$1</u>')}${enBtn(line, 2)}</p>`).join('');
+  }
   if (/^(개념|공식|주의|예제):/m.test(t)) return t.split('\n').map(line => { const m = line.match(/^(개념|공식|주의|예제):\s*(.*)$/); return m ? `<p${m[1] === '주의' ? ' class="warnp"' : ''}><span class="lab${m[1] === '주의' ? ' w' : ''}">${m[1]}</span>${hl(m[2], st.kws)}</p>` : `<p>${hl(line, st.kws)}</p>`; }).join('');
   return t.split(/(?<=다\.)\s+|(?<=\.)\s+(?=[가-힣A-Z])/).filter(Boolean).map((x, k) => `<p${k ? '' : ' class="lead"'}>${hl(x, st.kws)}</p>`).join('');
 }
@@ -1149,7 +1183,7 @@ function viewLearn(s) {
   } else {
     h += `<div class="lt">${esc(title)}</div>`;
     if (st.ox && !s.lpick) {
-      h += `<div class="pre"><div class="tiny">먼저 맞혀봐 (틀려도 괜찮아, 기록 안 돼)</div><div class="q">${hl(st.ox.question, '')}</div>
+      h += `<div class="pre"><div class="tiny">먼저 맞혀봐 (틀려도 괜찮아, 기록 안 돼)</div>${(() => { const sp = psgSplit(st.ox.question); return sp ? psgHtml(sp[0]) + `<div class="q">${esc(sp[1])}</div>` : `<div class="q">${hl(st.ox.question, '')}</div>`; })()}
         <div class="ox"><button class="b" onclick="lpick('O')">O</button><button class="b" onclick="lpick('X')">X</button></div>
         <div style="text-align:center;margin-top:10px"><button class="b s" style="border:0;background:none;color:var(--sub)" onclick="lpick('-')">모르겠어, 설명 볼게</button></div></div>`;
     } else {
