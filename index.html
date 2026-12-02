@@ -41,6 +41,7 @@ button.s{padding:6px 10px;min-height:34px;font-size:14px;border-radius:10px}
 .ok{border-color:var(--ok)!important;color:var(--ok)!important}
 .mid{border-color:var(--mid)!important;color:var(--mid)!important}
 .bad{border-color:var(--bad)!important;color:var(--bad)!important}
+.mc{display:flex;flex-direction:column;gap:6px;margin-top:10px}.mcb{text-align:left;justify-content:flex-start;white-space:normal;line-height:1.45;font-size:15px;padding:10px 12px}.g5{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
 .psg{font-size:15px;line-height:1.65;white-space:pre-wrap;background:var(--bg);border-radius:10px;padding:12px 14px;margin-top:8px;max-height:46vh;overflow:auto}.pre .psg{background:var(--card,#fff)}
 .q{font-size:18px;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere}
 .a{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line);white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere}
@@ -126,7 +127,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-12-02.29';
+const VERSION = '2026-12-02.30';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -276,7 +277,8 @@ function buildModel() {
     else if (c.kind === 'check') L.checks.push(c);
     else if (c.kind === 'problem') L.problems.push(c);
   });
-  M = {order: lessons.map(l => l.lesson_id), by, card: id => { for (const k in by) if (by[k].all[id]) return by[k].all[id]; return null; }};
+  const probOnly = id => { const L = by[id]; return !L.ox.length && !L.short.length && !L.prompt && L.problems.length > 0; };
+  M = {order: lessons.map(l => l.lesson_id).filter(id => !probOnly(id)), porder: lessons.map(l => l.lesson_id).filter(probOnly), by, card: id => { for (const k in by) if (by[k].all[id]) return by[k].all[id]; return null; }};
 }
 
 /* ---------- 기록에서 상태 계산 (복습 규칙은 여기 한 곳) ---------- */
@@ -438,11 +440,27 @@ function plan() {
       sec += cost; newSec += cost; seen.add(next); free.push(next); fresh.push(next);
     });
   }
-  const probTodo = M.order.filter(id => d.sched[id].sessions).flatMap(id => M.by[id].problems.filter(p => !d.susp.has(p.id) && !d.att.has(p.id)));
-  const probRetry = M.order.flatMap(id => M.by[id].problems.filter(p => !d.susp.has(p.id) && d.lastRes(p.id) === 'wrong'));
+  const allP = [...M.order, ...M.porder].flatMap(id => M.by[id].problems).filter(p => !d.susp.has(p.id));
+  const probTodo = allP.filter(p => !d.att.has(p.id) && probOpen(p, d)).sort((a, b) => probLv(a) - probLv(b));
+  const probRetry = allP.filter(p => { const r = probDue(p.id, d); return r && r <= t; });
   return {t, m, review, overdueHidden: due.length - review.length, fresh, free, ahead, goals, sec, probTodo, probRetry, sp};
 }
 
+/* 기출·문제: 열림 조건, 난이도, 오답 재출제 간격(틀림·애매 → 1일, 그다음 맞힐 때마다 7일 → 21일 → 졸업) */
+function probOpen(p, d) {
+  if (d.sched[p.lesson_id]?.sessions) return true;
+  const g = (p.point_id || '').split(/[ ,|]+/).filter(x => M.by[x] && d.sched[x]);
+  return g.length ? g.some(x => d.sched[x].sessions) : false;
+}
+const probLv = p => +((p.keywords || '').match(/난이도\s*(\d)/) || [0, 3])[1];
+function probDue(id, d) {
+  const L = d.V.filter(l => l.card_id === id && l.stage === 'problem').sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+  if (!L.length) return null;
+  let k = L.length - 1, streak = 0; while (k >= 0 && L[k].result === 'correct') { streak++; k--; }
+  if (k < 0) return null; // 한 번도 안 틀림(확실히 맞힘) → 다시 안 냄
+  const last = dstr(L[L.length - 1].ts);
+  return streak === 0 ? addDays(last, 1) : streak === 1 ? addDays(last, 7) : streak === 2 ? addDays(last, 21) : null;
+}
 /* 기한까지 하루하루 돌려보기: 모든 회차 통과 가정 */
 function simulate(g, deadline, horizon) {
   const d = derive(), IV = intervals(), t = today(), sp = speeds();
@@ -630,7 +648,7 @@ function rate(result, cause) {
     s.stats[stage][result === 'wrong' ? 1 : 0]++;
     if (result === 'wrong') { s.queue.push(c.id); if (!s.wrongIds.includes(c.id)) s.wrongIds.push(c.id); }
   } else s.stats[result === 'wrong' ? 'bad' : 'ok']++;
-  s.i++; s.shown = false; s.pick = null; s.t0 = Date.now(); S.flagFor = null;
+  s.i++; s.shown = false; s.pick = null; s.conf = null; s.t0 = Date.now(); S.flagFor = null;
   if (s.i >= s.queue.length) { if (s.kind === 'review') nextStage(); else { s.stage = 'done'; sync(); } }
   save(); render();
 }
@@ -771,7 +789,7 @@ function viewHome() {
   }
   return h + syncLine();
 }
-const BOOKN = {EGRM: '스타트 문법', EVOC: 'V단어', ERD: '독해(ALL IN ONE·유형)', EGI: '영어 기출', KGOS: '고전시가', KGRM: '문법', KLIT: '문학 개념', KVOC: '어휘', MALG: '대수', MCAL: '미적분Ⅰ', MSTA: '확률과 통계', MCM1: '공통수학1', MCM2: '공통수학2', MGEO: '중학 도형', SCI1: '통합과학1', SCI2: '통합과학2', SOC1: '통합사회1', SOC2: '통합사회2'};
+const BOOKN = {EGRM: '스타트 문법', EVOC: 'V단어', ERD: '독해(ALL IN ONE·유형)', EGI: '영어 기출 (개념)', KGI: '국어 기출 (개념)', EGP: '영어 기출 풀이', MGP: '수학 기출 풀이', KGP: '국어 기출 풀이', KGOS: '고전시가', KGRM: '문법', KLIT: '문학 개념', KVOC: '어휘', MALG: '대수', MCAL: '미적분Ⅰ', MSTA: '확률과 통계', MCM1: '공통수학1', MCM2: '공통수학2', MGEO: '중학 도형', SCI1: '통합과학1', SCI2: '통합과학2', SOC1: '통합사회1', SOC2: '통합사회2'};
 const bookOf = id => (M.by[id].info.book || String(id).split('-')[0]);
 function unitFilter() {
   S.uqv = document.getElementById('uq')?.value || ''; const q = S.uqv.trim().toLowerCase().split(/\s+/).filter(Boolean), sub = S.usub || '';
@@ -798,6 +816,17 @@ function viewAll() {
     <div class="tiny">${esc(L.info.subject)}${lessonRange(id).length ? ' · ' + lessonRange(id).slice(0, 2).map(esc).join(', ') : ''}</div>
     ${S.prac === id ? `<div class="btns"><button class="b s" onclick="practiceLesson('${J(id)}','ox')">OX만</button><button class="b s" onclick="practiceLesson('${J(id)}','short')">단답만</button><button class="b s" onclick="practiceLesson('${J(id)}','all')">전체</button><button class="b s" onclick="S.prac=null;render()">취소</button></div>` : ''}
     <div class="btns"><button class="b s" onclick="startReview('${J(id)}')">회차 시작</button><button class="b s" onclick="startReview('${J(id)}', true)">학습 화면</button><button class="b s" onclick="S.prac='${J(id)}';render()">연습</button>${s.sessions || solved ? `<button class="b s bad" onclick="resetLesson('${J(id)}')">초기화</button>` : ''}<button class="b s" onclick="startProblems(M.by['${J(id)}'].problems.filter(p=>!derive().susp.has(p.id)).map(p=>p.id),M.by['${J(id)}'].info.title+' 문제')">문제 풀기</button></div></div>`;
+    });
+    h += '</details>';
+  });
+  const pg = {}; M.porder.forEach(id => (pg[bookOf(id)] = pg[bookOf(id)] || []).push(id));
+  Object.entries(pg).forEach(([bk, ids]) => {
+    h += `<details><summary class="box" style="cursor:pointer;list-style:none"><b>${esc(BOOKN[bk] || bk)}</b> <span class="tiny">${esc(M.by[ids[0]].info.subject)} · <span class="ucnt">${ids.length}</span>회 · 문제만</span></summary>`;
+    ids.forEach(id => {
+      const L = M.by[id], ps = L.problems.filter(p => !d.susp.has(p.id)), done = ps.filter(p => d.att.has(p.id)).length, open = ps.filter(p => probOpen(p, d)).length;
+      const key = [id, L.info.title, L.info.subject, BOOKN[bk] || bk].join(' ').toLowerCase();
+      h += `<div class="box ubox" data-s="${esc(L.info.subject)}" data-k="${esc(key)}"><div>${T(id)}</div><div class="tiny">${esc(id)} · 푼 문제 ${done}/${ps.length} · 열린 문제 ${open}</div>
+      <div class="btns"><button class="b s" onclick="startProblems(M.by['${J(id)}'].problems.filter(p=>!derive().susp.has(p.id)&&probOpen(p,derive())).map(p=>p.id),M.by['${J(id)}'].info.title+' (열린 문제)')" ${open ? '' : 'disabled'}>열린 문제 풀기</button><button class="b s" onclick="startProblems(M.by['${J(id)}'].problems.filter(p=>!derive().susp.has(p.id)).map(p=>p.id),M.by['${J(id)}'].info.title+' 전체')">회 전체 풀기</button></div></div>`;
     });
     h += '</details>';
   });
@@ -872,7 +901,7 @@ function viewSession() {
   const stageLabel = s.kind === 'problem' ? '문제' : s.kind === 'practice' ? (isOx ? '연습 · OX' : '연습 · 단답') : isOx ? '1단계 OX' : '2단계 단답';
   const retry = s.kind !== 'problem' && s.wrongIds.includes(c.id) ? '<span class="tag">다시</span>' : '';
   let h = head(stageLabel, s.i + 1, s.queue.length) + `<div class="box"><div class="tiny">${retry}${c.type ? `<span class="tag">${esc(c.type)}</span>` : ''}${c.needs_original === 'TRUE' ? '<span class="tag">원본 보기</span>' : ''}</div>
-    ${(() => { const sp = isEnCard(c) && psgSplit(c.question); return sp ? psgHtml(sp[0]) + `<div class="q" style="margin-top:6px">${esc(sp[1])}${enBtn(sp[0], 3)}</div>` : `<div class="q" style="margin-top:6px">${esc(c.question)}${isEnCard(c) ? enBtn(c.question, 'q') : ''}</div>`; })()}${s.kind === 'problem' ? imgTag(c.id) : ''}`;
+    ${(() => { const mq = s.kind === 'problem' && mcOf(c); const qq = mq ? mq.q : c.question; const sp = (isEnCard(c) || mq) && psgSplit(qq); return sp ? psgHtml(sp[0]) + `<div class="q" style="margin-top:6px">${esc(sp[1])}${isEnCard(c) ? enBtn(sp[0], 3) : ''}</div>` : `<div class="q" style="margin-top:6px">${esc(qq)}${isEnCard(c) ? enBtn(qq, 'q') : ''}</div>`; })()}${s.kind === 'problem' ? imgTag(c.id) : ''}`;
   const ans = (body) => `<div class="a">${body}${isEnCard(c) ? enBtn(c.answer, 3) : ''}</div>${c.note ? `<div class="note">※ ${esc(c.note)}${isEnCard(c) ? enBtn(c.note, 3) : ''}</div>` : ''}<div class="tiny" style="margin-top:6px">${esc(c.source)}</div>`;
   if (isOx) {
     const right = c.answer.trim().charAt(0).toUpperCase();
@@ -885,12 +914,42 @@ function viewSession() {
   } else if (s.kind !== 'problem') {
     if (!s.shown) h += `<div class="btns"><button class="b p" style="flex:1" onclick="S.session.shown=true;save();render()">정답 보기<span class="kbd">Space</span></button></div>`;
     else h += ans(hl(c.answer, c.keywords)) + `<div class="btns g3"><button class="b ok" onclick="rate('correct')">맞음<span class="kbd">1</span></button><button class="b mid" onclick="rate('hard')">애매<span class="kbd">2</span></button><button class="b bad" onclick="rate('wrong')">틀림<span class="kbd">3</span></button></div>`;
+  } else if (mcOf(c)) {
+    h += mcView(c, s);
   } else {
     if (!s.shown) h += `<div class="tiny" style="margin-top:8px">${/첫 수는\?\s*$/.test(c.question) ? '어떻게 시작할지 머릿속으로 정한 다음 확인해.' : IMG.idx[c.id] ? '풀고 나서 정답을 확인해.' : '교재에서 풀고 나서 정답을 확인해. (설정 → 그림 묶음을 넣으면 문제가 여기 떠)'}</div><div class="btns"><button class="b p" style="flex:1" onclick="S.session.shown=true;save();render()">정답 보기<span class="kbd">Space</span></button></div>`;
     else h += ans(esc(c.answer)) + `<div class="btns"><button class="b ok" style="flex:1" onclick="rate('correct')">맞음<span class="kbd">1</span></button></div>
       <div class="tiny" style="margin-top:10px">틀렸으면 이유를 골라</div><div class="btns g3"><button class="b bad" onclick="rate('wrong','개념')">개념<span class="kbd">2</span></button><button class="b bad" onclick="rate('wrong','자료해석')">자료 해석<span class="kbd">3</span></button><button class="b bad" onclick="rate('wrong','실수')">실수<span class="kbd">4</span></button></div>`;
   }
   return h + cardTools(c) + `</div>`;
+}
+/* 자동 채점 문제: 질문 끝의 ①~⑤ 줄 = 선지, 답 첫 줄 = 정답(③ 또는 숫자), note의 '③ …' 줄 = 그 선지의 오답 이유 */
+const CIR = '①②③④⑤';
+function mcOf(c) {
+  const a = String(c.answer || '').trim().split('\n')[0].trim(); let ans = null, num = null;
+  if (CIR.includes(a.charAt(0))) ans = CIR.indexOf(a.charAt(0)) + 1; else if (/^-?\d+$/.test(a)) num = a; else return null;
+  const lines = String(c.question || '').split('\n'), ch = [];
+  while (lines.length && CIR.includes(lines[lines.length - 1].trim().charAt(0))) ch.unshift(lines.pop().trim());
+  if (ans && ch.length !== 5 && !IMG.idx[c.id]) return null;
+  return {q: lines.join('\n').trim(), ch, ans, num, why: String(c.answer).split('\n').slice(1).join('\n').trim(),
+    trap: k => (String(c.note || '').split('\n').find(l => l.trim().charAt(0) === CIR[k - 1]) || '').trim().slice(1).trim()};
+}
+function mcView(c, s) {
+  const m = mcOf(c); let h = '';
+  if (s.pick == null) {
+    if (m.ans) h += m.ch.length === 5 ? `<div class="mc">${m.ch.map((x, i) => `<button class="b mcb" onclick="S.session.pick=${i + 1};save();render()"><b>${CIR[i]}</b> ${esc(x.slice(1).trim())}<span class="kbd">${i + 1}</span></button>`).join('')}</div>`
+      : `<div class="btns g5">${[1, 2, 3, 4, 5].map(i => `<button class="b" onclick="S.session.pick=${i};save();render()">${CIR[i - 1]}</button>`).join('')}</div>`;
+    else h += `<div class="btns"><input type="text" id="numIn" inputmode="numeric" placeholder="답 (숫자)" style="flex:1" onkeydown="if(event.key==='Enter'&&this.value.trim()){S.session.pick=this.value.trim();save();render()}"><button class="b p" onclick="const v=document.getElementById('numIn').value.trim();if(v){S.session.pick=v;save();render()}">확인</button></div>`;
+    return h;
+  }
+  const pk = m.ans ? CIR[s.pick - 1] : s.pick;
+  if (!s.conf) return `<div class="sub" style="margin-top:8px">고른 답: <b>${esc(pk)}</b> — 얼마나 확신해?</div><div class="btns g3"><button class="b" onclick="S.session.conf='확실';save();render()">확실<span class="kbd">1</span></button><button class="b" onclick="S.session.conf='애매';save();render()">애매<span class="kbd">2</span></button><button class="b" onclick="S.session.conf='찍음';save();render()">찍음<span class="kbd">3</span></button></div>`;
+  const good = m.ans ? +s.pick === m.ans : String(+s.pick) === String(+m.num), right = m.ans ? CIR[m.ans - 1] : m.num;
+  const tag = `|${m.ans ? 'p' + s.pick : 'n' + s.pick}|${s.conf}`;
+  h += `<div class="a"><b class="${good ? 'okc' : 'warn'}">${good ? '맞았어' : '틀렸어'}</b> · 정답 ${esc(right)}${good ? '' : ` · 고른 답 ${esc(pk)}`}${m.why ? `<br>${esc(m.why)}` : ''}${!good && m.ans && m.trap(s.pick) ? `<div class="note">${CIR[s.pick - 1]} 오답 이유: ${esc(m.trap(s.pick))}</div>` : ''}</div><div class="tiny" style="margin-top:6px">${esc(c.source)}</div>`;
+  if (good) h += `<div class="btns"><button class="b p" style="flex:1" onclick="rate('${s.conf === '확실' ? 'correct' : 'hard'}','${s.conf === '확실' ? '' : '불확실'}${tag}')">다음<span class="kbd">Enter</span></button></div>${s.conf === '확실' ? '' : '<div class="tiny">확신 없이 맞힌 건 내일 다시 나와.</div>'}`;
+  else h += `<div class="tiny" style="margin-top:10px">왜 틀렸어?</div><div class="btns cz" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${(((M.by[c.lesson_id] || {}).info || {}).subject === '수학' ? ['개념', '계산', '발상', '시간', '실수'] : ['개념', '독해', '함정', '시간', '실수']).map((x, i) => `<button class="b bad" onclick="rate('wrong','${x}${tag}')">${x}<span class="kbd">${i + 1}</span></button>`).join('')}</div>`;
+  return h;
 }
 function viewStats() {
   const d = derive(), t = today(), budget = num('daily_minutes', 60);
@@ -918,7 +977,7 @@ function viewStats() {
   h += `<h2>앞으로 14일 예상 (분)</h2><div class="box"><div class="chart over">${vals.map(v => `<div class="${v > budget ? 'hi' : ''}" style="height:${v / mx2 * 100}%"></div>`).join('')}</div><div class="lbls">${f.map((k, i) => `<span>${i % 2 ? '' : md(k)}<br>${Math.round(vals[i])}</span>`).join('')}</div>
     <div class="tiny" style="margin-top:6px">${sim ? `「${esc(g.name)}」 계획대로 새 단원을 넣는다고 가정` : '이미 잡힌 복습만'} · 빨간 막대는 예산 ${budget}분 초과</div></div>`;
   // 오답 원인
-  const causes = {}; d.V.filter(l => l.type === 'attempt' && l.stage === 'problem' && l.result === 'wrong').forEach(l => causes[l.cause || '기타'] = (causes[l.cause || '기타'] || 0) + 1);
+  const causes = {}; d.V.filter(l => l.type === 'attempt' && l.stage === 'problem' && l.result === 'wrong').forEach(l => { const k = String(l.cause || '기타').split('|')[0] || '기타'; causes[k] = (causes[k] || 0) + 1; });
   if (Object.keys(causes).length) h += `<h2>문제 오답 원인</h2><div class="box">${Object.entries(causes).map(([k, v]) => `<div class="row"><span class="grow">${esc(k)}</span>${v}</div>`).join('')}</div>`;
   return h;
 }
@@ -1004,12 +1063,13 @@ function convertLessons(data, file, startOrder) {
       const cl = new Set((l.blank.checklist || []).map(c => c.point_id));
       pids.forEach(p => { if (!cl.has(p)) warn.push(`${p}: 백지 체크리스트에 없음`); });
     } else if ((l.ox || []).length) warn.push(`${id}: 백지 설명 없음`);
-    (l.problems || []).forEach(x => C.push(row({id: x.id, kind: 'problem', point_id: x.point_id, question: x.question, answer: x.answer, source: x.source || '', needs_original: yn(x.needs_original), note: x.note || ''})));
+    (l.problems || []).forEach(x => C.push(row({id: x.id, kind: 'problem', type: x.type || '', point_id: x.point_id, question: x.question, answer: x.answer, keywords: x.keywords || '', source: x.source || '', needs_original: yn(x.needs_original), note: x.note || ''})));
     if (!IDRE.test(id)) err.push(`${id}: 단원 ID 형식이 이상함 (영문 대문자·숫자·하이픈만)`);
     C.filter(c => c.lesson_id === id).forEach(c => {
       if (!IDRE.test(c.id) || (c.point_id && !IDRE.test(c.point_id))) err.push(`${c.id}: ID 형식이 이상함 (영문 대문자·숫자·하이픈만)`);
       if (!c.id.startsWith(id + '-')) err.push(`${c.id}: ID가 ${id}-로 시작하지 않음`);
-      if (c.kind !== 'point' && c.kind !== 'blank_prompt' && !pids.has(c.point_id)) err.push(`${c.id}: 연결된 포인트(${c.point_id || '없음'})가 없음`);
+      if (c.kind === 'problem' && !pids.has(c.point_id)) { if (c.point_id && !String(c.point_id).split(/[ ,|]+/).every(x => (S.content?.lessons || []).some(l => l.lesson_id === x))) warn.push(`${c.id}: 연결 단원(${c.point_id})이 아직 없음 — 그 단원을 넣으면 열려`); }
+      else if (c.kind !== 'point' && c.kind !== 'blank_prompt' && !pids.has(c.point_id)) err.push(`${c.id}: 연결된 포인트(${c.point_id || '없음'})가 없음`);
       if ((c.kind === 'ox' || c.kind === 'short') && /교재|그림에서|그래프에서|지도에서|표에서/.test(c.question)) warn.push(`${c.id}: 질문에 교재·그림 표현`);
       if (c.kind === 'short' && c.keywords) { const inQ = c.keywords.split(' | ').filter(k => k.length > 1 && c.question.includes(k)); if (inQ.length) warn.push(`${c.id}: 정답 강조어가 질문에 이미 있음 (${inQ.join(', ')})`); }
       if (!String(c.answer || '').trim() && c.kind !== 'blank_prompt') (c.kind === 'check' ? warn : err).push(`${c.id}: ${c.kind === 'check' ? '백지 체크 내용' : '답'}이 비어 있음`);
@@ -1236,6 +1296,11 @@ document.addEventListener('keydown', e => {
   if (s.stage === 'blank') { if (k === ' ' && !s.blankShow) click('체크리스트'); else if (k === 'enter' && s.blankShow) click('채점 끝'); return; }
   const cc = curCard();
   if (s.kind !== 'problem' && cc && cc.kind === 'ox') { if (s.pick == null) { if (k === 'o') click('O'); if (k === 'x') click('X'); } else if (k === 'enter' || k === ' ') click('다음'); return; }
+  if (s.kind === 'problem' && cc && mcOf(cc)) {
+    const btns = [...document.querySelectorAll('main .mc button, main .g5 button, main .g3 button, main .cz button')];
+    if (/^[1-5]$/.test(k) && btns[+k - 1]) { e.preventDefault(); btns[+k - 1].click(); } else if (k === 'enter' || k === ' ') click('다음');
+    return;
+  }
   if (!s.shown) { if (k === ' ' || k === 'enter') click('정답 보기'); return; }
   if (s.kind !== 'problem') { if (k === '1') click('맞음'); if (k === '2') click('애매'); if (k === '3') click('틀림'); }
   else { if (k === '1') click('맞음'); if (k === '2') click('개념'); if (k === '3') click('자료'); if (k === '4') click('실수'); }
