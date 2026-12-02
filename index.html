@@ -127,7 +127,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-12-02.30';
+const VERSION = '2026-12-02.31';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -340,7 +340,7 @@ function progressDone(id) {
 
 /* ---------- 시간 추정 ---------- */
 function speeds() {
-  const d = derive(), pick = st => d.V.filter(l => l.type === 'attempt' && l.stage === st && +l.ms > 0).slice(-300).map(l => Math.min(+l.ms, 120000));
+  const d = derive(), pick = st => d.V.filter(l => l.type === 'attempt' && l.stage === st && +l.ms > 0).slice(-300).map(l => Math.min(+l.ms, st === 'problem' ? 900000 : 120000));
   const ox = pick('ox'), sh = pick('short'), bl = d.V.filter(l => l.type === 'session' && +l.ms > 0).slice(-20).map(l => Math.min(+l.ms, 1200000));
   return {
     ox: ox.length >= 20 ? median(ox) / 1000 : num('sec_ox', 5),
@@ -454,12 +454,17 @@ function probOpen(p, d) {
 }
 const probLv = p => +((p.keywords || '').match(/난이도\s*(\d)/) || [0, 3])[1];
 function probDue(id, d) {
+  // 틀림·애매 → 다음 날. 그 뒤 '정해진 날 이후에' 맞혀야 한 단계 올라감(같은 날 여러 번 맞혀도 1단계까지만). 7일 → 21일 → 졸업
   const L = d.V.filter(l => l.card_id === id && l.stage === 'problem').sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
-  if (!L.length) return null;
-  let k = L.length - 1, streak = 0; while (k >= 0 && L[k].result === 'correct') { streak++; k--; }
-  if (k < 0) return null; // 한 번도 안 틀림(확실히 맞힘) → 다시 안 냄
-  const last = dstr(L[L.length - 1].ts);
-  return streak === 0 ? addDays(last, 1) : streak === 1 ? addDays(last, 7) : streak === 2 ? addDays(last, 21) : null;
+  if (!L.length || L.every(l => l.result === 'correct')) return null;
+  let due = null, stage = 0;
+  L.forEach(l => {
+    const day = dstr(l.ts);
+    if (l.result !== 'correct') { stage = 0; due = addDays(day, 1); return; }
+    if (due === null) return; // 처음부터 맞힌 기록
+    if (day >= due) { stage++; due = stage >= 3 ? null : addDays(day, stage === 1 ? 7 : 21); if (stage >= 3) stage = 9; }
+  });
+  return stage >= 3 ? null : due;
 }
 /* 기한까지 하루하루 돌려보기: 모든 회차 통과 가정 */
 function simulate(g, deadline, horizon) {
@@ -772,6 +777,8 @@ function viewHome() {
   const wd = wrongDeck();
   if (wd.length) h += `<h2>연습</h2><div class="box row"><div class="grow">틀린 카드·약점 카드 ${wd.length}개<div class="tiny">복습 일정에 영향 없이 반복</div></div><button class="b s" onclick="startPractice(wrongDeck().slice(0,40),'틀린 카드 연습')">연습</button></div>`;
   if (!p.review.length && !p.fresh.length && p.m !== 'rest') h += `<div class="box sub">${doneToday.length ? '오늘 할 회차는 다 했어.' : '오늘 할 회차가 없어.'}${p.m === 'normal' ? ' 남은 예산 안에 들어가는 새 단원이 없어.' : ''}</div>`;
+  const bt = (S.backTo || []).filter(id => M.by[id] && M.order.includes(id));
+  if (bt.length) h += `<h2>틀린 문제에서 돌아갈 단원</h2>${bt.map(id => `<div class="box row"><div class="grow">${T(id)}<div class="tiny">${esc(M.by[id].info.subject)} · ${esc(id)}</div></div><button class="b s" onclick="S.backTo=(S.backTo||[]).filter(x=>x!=='${J(id)}');save();startReview('${J(id)}', true)">학습 화면</button><button class="b s" onclick="S.backTo=(S.backTo||[]).filter(x=>x!=='${J(id)}');save();render()">지우기</button></div>`).join('')}`;
   if (p.probTodo.length || p.probRetry.length) {
     h += `<h2>문제</h2>`;
     if (p.probTodo.length) h += `<div class="box row"><div class="grow">아직 안 푼 문제 ${p.probTodo.length}개<div class="tiny">회차를 시작한 단원의 교재 문제</div></div><button class="b s" onclick="startProblems(plan().probTodo.slice(0,15).map(c=>c.id),'안 푼 문제')">15개 풀기</button></div>`;
@@ -948,7 +955,9 @@ function mcView(c, s) {
   const tag = `|${m.ans ? 'p' + s.pick : 'n' + s.pick}|${s.conf}`;
   h += `<div class="a"><b class="${good ? 'okc' : 'warn'}">${good ? '맞았어' : '틀렸어'}</b> · 정답 ${esc(right)}${good ? '' : ` · 고른 답 ${esc(pk)}`}${m.why ? `<br>${esc(m.why)}` : ''}${!good && m.ans && m.trap(s.pick) ? `<div class="note">${CIR[s.pick - 1]} 오답 이유: ${esc(m.trap(s.pick))}</div>` : ''}</div><div class="tiny" style="margin-top:6px">${esc(c.source)}</div>`;
   if (good) h += `<div class="btns"><button class="b p" style="flex:1" onclick="rate('${s.conf === '확실' ? 'correct' : 'hard'}','${s.conf === '확실' ? '' : '불확실'}${tag}')">다음<span class="kbd">Enter</span></button></div>${s.conf === '확실' ? '' : '<div class="tiny">확신 없이 맞힌 건 내일 다시 나와.</div>'}`;
-  else h += `<div class="tiny" style="margin-top:10px">왜 틀렸어?</div><div class="btns cz" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${(((M.by[c.lesson_id] || {}).info || {}).subject === '수학' ? ['개념', '계산', '발상', '시간', '실수'] : ['개념', '독해', '함정', '시간', '실수']).map((x, i) => `<button class="b bad" onclick="rate('wrong','${x}${tag}')">${x}<span class="kbd">${i + 1}</span></button>`).join('')}</div>`;
+  const links = String(c.point_id || '').split(/[ ,|]+/).filter(x => M.by[x] && M.order.includes(x));
+  if (links.length && (!good || s.conf !== '확실')) h += `<div class="tiny" style="margin-top:8px">돌아갈 단원: ${links.map(x => `<button class="b s" onclick="S.backTo=[...new Set([...(S.backTo||[]),'${J(x)}'])];save();this.disabled=true;this.textContent='담음 ✓'">${T(x)} 담기</button>`).join(' ')}</div>`;
+  if (good) {} else h += `<div class="tiny" style="margin-top:10px">왜 틀렸어?</div><div class="btns cz" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${(((M.by[c.lesson_id] || {}).info || {}).subject === '수학' ? ['개념', '계산', '발상', '시간', '실수'] : ['개념', '독해', '함정', '시간', '실수']).map((x, i) => `<button class="b bad" onclick="rate('wrong','${x}${tag}')">${x}<span class="kbd">${i + 1}</span></button>`).join('')}</div>`;
   return h;
 }
 function viewStats() {
@@ -959,13 +968,15 @@ function viewStats() {
     <div class="tiny" style="margin-top:8px">시작한 단원 ${started}개</div></div>`;
   // 최근 7일 공부 시간
   const days = [...Array(7)].map((_, i) => addDays(t, i - 6)), minBy = {};
-  d.V.forEach(l => { const k = dstr(l.ts); if ((l.type === 'attempt' || l.type === 'practice') && +l.ms) minBy[k] = (minBy[k] || 0) + Math.min(+l.ms, 120000) / 60000; if (l.type === 'learn' && +l.ms) minBy[k] = (minBy[k] || 0) + Math.min(+l.ms, 3600000) / 60000; if (l.type === 'session' && +l.ms) minBy[k] = (minBy[k] || 0) + Math.min(+l.ms, 1200000) / 60000; });
+  d.V.forEach(l => { const k = dstr(l.ts); if ((l.type === 'attempt' || l.type === 'practice') && +l.ms) minBy[k] = (minBy[k] || 0) + Math.min(+l.ms, l.stage === 'problem' ? 900000 : 120000) / 60000; if (l.type === 'learn' && +l.ms) minBy[k] = (minBy[k] || 0) + Math.min(+l.ms, 3600000) / 60000; if (l.type === 'session' && +l.ms) minBy[k] = (minBy[k] || 0) + Math.min(+l.ms, 1200000) / 60000; });
   const mx = Math.max(budget, ...days.map(k => minBy[k] || 0));
   h += `<h2>최근 7일 공부 시간 (분)</h2><div class="box"><div class="chart">${days.map(k => `<div title="${Math.round(minBy[k] || 0)}분" style="height:${(minBy[k] || 0) / mx * 100}%"></div>`).join('')}</div><div class="lbls">${days.map(k => `<span>${md(k)}<br>${Math.round(minBy[k] || 0)}</span>`).join('')}</div></div>`;
   // 단계별 정답률 (최근 30일)
-  const since = addDays(t, -29), acc = st => { const a = d.V.filter(l => l.type === 'attempt' && l.stage === st && dstr(l.ts) >= since); return a.length ? `${Math.round(a.filter(x => x.result !== 'wrong').length / a.length * 100)}% <span class="tiny">(${a.length})</span>` : '-'; };
+  const since = addDays(t, -29), first = st => { const seen = new Set(); return d.V.filter(l => l.type === 'attempt' && l.stage === st && dstr(l.ts) >= since).sort((a, b) => String(a.ts).localeCompare(String(b.ts))).filter(l => { const k = l.card_id + dstr(l.ts); if (seen.has(k)) return false; seen.add(k); return true; }); },
+    acc = st => { const a = first(st); if (!a.length) return '-'; const ok = a.filter(x => x.result === 'correct').length, hard = a.filter(x => x.result === 'hard').length, pc = n => Math.round(n / a.length * 100);
+      return st === 'problem' ? `${pc(ok + hard)}% <span class="tiny">(확신 없이 맞힘 ${pc(hard)}% · ${a.length}문제)</span>` : `${pc(ok)}%${hard ? ` <span class="tiny">+ 애매 ${pc(hard)}%</span>` : ''} <span class="tiny">(${a.length})</span>`; };
   const bl = d.V.filter(l => l.type === 'session' && dstr(l.ts) >= since);
-  h += `<h2>최근 30일 정답률</h2><div class="box"><div class="row"><span class="grow">OX</span>${acc('ox')}</div><div class="row"><span class="grow">단답</span>${acc('short')}</div><div class="row"><span class="grow">백지 평균</span>${bl.length ? Math.round(bl.reduce((s, x) => s + (+x.result || 0), 0) / bl.length * 100) + '%' : '-'}</div><div class="row"><span class="grow">문제</span>${acc('problem')}</div></div>`;
+  h += `<h2>최근 30일 정답률 <span class="tiny">(카드마다 그날 첫 시도만)</span></h2><div class="box"><div class="row"><span class="grow">OX</span>${acc('ox')}</div><div class="row"><span class="grow">단답</span>${acc('short')}</div><div class="row"><span class="grow">백지 평균</span>${bl.length ? Math.round(bl.reduce((s, x) => s + (+x.result || 0), 0) / bl.length * 100) + '%' : '-'}</div><div class="row"><span class="grow">문제</span>${acc('problem')}</div></div>`;
   // 앞으로 14일 복습량
   const g = activeGoals()[0];
   const sim = g ? simulate(g, null, addDays(t, 13)) : null;
@@ -978,6 +989,13 @@ function viewStats() {
     <div class="tiny" style="margin-top:6px">${sim ? `「${esc(g.name)}」 계획대로 새 단원을 넣는다고 가정` : '이미 잡힌 복습만'} · 빨간 막대는 예산 ${budget}분 초과</div></div>`;
   // 오답 원인
   const causes = {}; d.V.filter(l => l.type === 'attempt' && l.stage === 'problem' && l.result === 'wrong').forEach(l => { const k = String(l.cause || '기타').split('|')[0] || '기타'; causes[k] = (causes[k] || 0) + 1; });
+  { const since60 = addDays(t, -59), seen = new Set(), by = {};
+    d.V.filter(l => l.type === 'attempt' && l.stage === 'problem' && dstr(l.ts) >= since60).sort((a, b) => String(a.ts).localeCompare(String(b.ts))).forEach(l => {
+      if (seen.has(l.card_id)) return; seen.add(l.card_id); const c = M.card(l.card_id); if (!c) return;
+      const sub = ((M.by[c.lesson_id] || {}).info || {}).subject || '', ty = (c.type || '').replace(/^기출·/, '') || '교재';
+      const k = sub + ' · ' + ty; (by[k] = by[k] || {n: 0, ok: 0, unsure: 0}).n++; if (l.result !== 'wrong') by[k].ok++; if (l.result === 'hard') by[k].unsure++; });
+    const rows = Object.entries(by).sort((a, b) => a[1].ok / a[1].n - b[1].ok / b[1].n);
+    if (rows.length) h += `<h2>문제 유형별 첫 시도 정답률 <span class="tiny">(최근 60일, 낮은 순)</span></h2><div class="box">${rows.map(([k, v]) => `<div class="row"><span class="grow">${esc(k)}</span><span class="tiny">${v.unsure ? `확신 없음 ${v.unsure} · ` : ''}${v.n}문제</span>&nbsp;<b>${Math.round(v.ok / v.n * 100)}%</b></div>`).join('')}</div>`; }
   if (Object.keys(causes).length) h += `<h2>문제 오답 원인</h2><div class="box">${Object.entries(causes).map(([k, v]) => `<div class="row"><span class="grow">${esc(k)}</span>${v}</div>`).join('')}</div>`;
   return h;
 }
@@ -1066,7 +1084,7 @@ function convertLessons(data, file, startOrder) {
     (l.problems || []).forEach(x => C.push(row({id: x.id, kind: 'problem', type: x.type || '', point_id: x.point_id, question: x.question, answer: x.answer, keywords: x.keywords || '', source: x.source || '', needs_original: yn(x.needs_original), note: x.note || ''})));
     if (!IDRE.test(id)) err.push(`${id}: 단원 ID 형식이 이상함 (영문 대문자·숫자·하이픈만)`);
     C.filter(c => c.lesson_id === id).forEach(c => {
-      if (!IDRE.test(c.id) || (c.point_id && !IDRE.test(c.point_id))) err.push(`${c.id}: ID 형식이 이상함 (영문 대문자·숫자·하이픈만)`);
+      if (!IDRE.test(c.id) || (c.point_id && !(c.kind === 'problem' ? String(c.point_id).split(' ').every(x => IDRE.test(x)) : IDRE.test(c.point_id)))) err.push(`${c.id}: ID 형식이 이상함 (영문 대문자·숫자·하이픈만)`);
       if (!c.id.startsWith(id + '-')) err.push(`${c.id}: ID가 ${id}-로 시작하지 않음`);
       if (c.kind === 'problem' && !pids.has(c.point_id)) { if (c.point_id && !String(c.point_id).split(/[ ,|]+/).every(x => (S.content?.lessons || []).some(l => l.lesson_id === x))) warn.push(`${c.id}: 연결 단원(${c.point_id})이 아직 없음 — 그 단원을 넣으면 열려`); }
       else if (c.kind !== 'point' && c.kind !== 'blank_prompt' && !pids.has(c.point_id)) err.push(`${c.id}: 연결된 포인트(${c.point_id || '없음'})가 없음`);
