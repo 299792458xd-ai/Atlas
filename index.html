@@ -77,7 +77,7 @@ button.s{padding:6px 10px;min-height:34px;font-size:14px;border-radius:10px}
 .cx details{margin-top:6px;font-size:16px;line-height:1.6;color:var(--ink)}.cx summary{color:var(--acc);cursor:pointer;font-size:14.5px}
 .wl .nu i{font-style:normal;flex:none;font-size:12px;font-weight:700;color:var(--acc);background:var(--chip);border-radius:6px;padding:1px 7px;margin-top:3px}
 .lbody .katex-display>.katex{white-space:normal;max-width:100%}.lbody .katex-display{margin:.4em 0 .8em}
-.mcore{font-size:21px;line-height:1.6;font-weight:600;word-break:keep-all}.mform{margin:4px 0 2px}.mrows{margin-top:10px}.mrows .nu{font-size:16.5px}.wl .nu.tch i{color:#b7791f}.msteps p{margin:6px 0}.mans{font-weight:700}
+.mcore{font-size:21px;line-height:1.6;font-weight:600;word-break:keep-all}.mform{margin:6px 0 4px;font-size:1.45em}.mform .katex-display{margin:.3em 0}.msteps .katex-display{font-size:1.25em}.mrows .nu span{color:var(--ink)}.mrows .nu.trap span{color:var(--ink)}.mrows{margin-top:10px}.mrows .nu{font-size:16.5px}.wl .nu.tch i{color:#b7791f}.msteps p{margin:6px 0}.mans{font-weight:700}
 .lab.w{color:var(--bad)}.lab.t{color:#b7791f}.lbody p.warnp{font-size:16px;color:var(--sub)}
 .lsub{font-size:16px;color:var(--sub);line-height:1.6;margin:-6px 0 8px;word-break:keep-all}
 .lbody p.en{margin:14px 0 2px;font-size:17px;line-height:1.55}.lbody p.ko{margin:0 0 4px;color:var(--sub);font-size:15px}.lbody p.lab2{margin-top:14px;font-size:13px;font-weight:700;color:var(--sub)}
@@ -128,7 +128,7 @@ label.ck input{width:22px;height:22px;margin-top:2px;flex:none}
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-12-02.33';
+const VERSION = '2026-12-04.35';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -344,9 +344,10 @@ function speeds() {
   const d = derive(), pick = st => d.V.filter(l => l.type === 'attempt' && l.stage === st && +l.ms > 0).slice(-300).map(l => Math.min(+l.ms, st === 'problem' ? 900000 : 120000));
   const ox = pick('ox'), sh = pick('short'), bl = d.V.filter(l => l.type === 'session' && +l.ms > 0).slice(-20).map(l => Math.min(+l.ms, 1200000));
   return {
-    ox: ox.length >= 20 ? median(ox) / 1000 : num('sec_ox', 5),
-    short: sh.length >= 20 ? median(sh) / 1000 : num('sec_short', 20),
-    blank: bl.length >= 3 ? median(bl) / 1000 : num('sec_blank', 420),
+    // 기록이 비정상적으로 빠르면(빠른 입력 시험 등) 예상 시간이 0에 가까워져 새 단원이 폭증하므로 하한을 둔다
+    ox: Math.max(num('min_sec_ox', 4), ox.length >= 20 ? median(ox) / 1000 : num('sec_ox', 5)),
+    short: Math.max(num('min_sec_short', 10), sh.length >= 20 ? median(sh) / 1000 : num('sec_short', 20)),
+    blank: Math.max(num('min_sec_blank', 180), bl.length >= 3 ? median(bl) / 1000 : num('sec_blank', 420)),
     real: ox.length >= 20 || sh.length >= 20
   };
 }
@@ -400,7 +401,9 @@ function plan() {
   let sec = [...review, ...doneTodayIds].reduce((s, id) => s + lessonSec(id, sp), 0);
   let newSec = doneTodayIds.filter(id => d.sched[id].first === t).reduce((s, id) => s + lessonSec(id, sp), 0);
   const newCap = cap * num('new_share', 0.6); // 새 단원은 예산의 이만큼까지만 — 1·7일 뒤 돌아올 복습 몫을 남겨 둔다
-  const fits = cost => sec + cost <= cap && newSec + cost <= newCap;
+  // 오늘 새로 여는 단원 수 상한 (설정 max_new_per_day, 기본 4) — 오늘 이미 시작한 새 단원도 센다
+  const maxNew = num('max_new_per_day', 4), newDone = doneTodayIds.filter(id => d.sched[id].first === t).length;
+  const fits = cost => sec + cost <= cap && newSec + cost <= newCap && newDone + fresh.length < maxNew;
   // 목표 새 단원: 급한 순서로 예산 안에서만 (기한이 급해도 예산은 넘지 않음 — 늦어지면 목표 칸에 예상 완료일로 보임)
   goals.flatMap(G => G.newToday.map(id => ({id, must: G.perDayNow >= 1, urg: G.perDayNow})))
     .sort((x, y) => (y.must - x.must) || (y.urg - x.urg))
@@ -641,6 +644,17 @@ function undo() {
   if (lastLog) addLog({type: 'undo', ref_log_id: lastLog, lesson_id: s.lesson || ''});
   prev.hist = s.hist; S.session = prev; save(); render(); toast('되돌렸어');
 }
+// 그림·도표가 있어야 풀 수 있는 문제: 시트 표시(needs_original) 또는 문제 문장으로 판단
+function needFig(c) { return c.needs_original === 'TRUE' || /the (above|following) (graph|chart|table)|다음 도표|아래 도표|그림과 같이|다음 그림|아래 그림|<그림>|<표>|다음 표/i.test(String(c.question || '')); }
+function skipCard() {
+  const s = S.session, c = curCard(); if (!c) return;
+  snap();
+  addLog({type: 'skip', lesson_id: c.lesson_id, card_id: c.id, stage: 'problem', note: '자료 없음'});
+  s.skipped = (s.skipped || 0) + 1;
+  s.i++; s.shown = false; s.pick = null; s.conf = null; s.t0 = Date.now();
+  if (s.i >= s.queue.length) { s.stage = 'done'; sync(); }
+  save(); render();
+}
 function curCard() { const s = S.session; return s && M.card(s.queue[s.i]); }
 function rate(result, cause) {
   const s = S.session, c = curCard(); if (!c) return;
@@ -649,7 +663,7 @@ function rate(result, cause) {
   const stage = s.kind === 'problem' ? 'problem' : c.kind === 'ox' ? 'ox' : 'short';
   const l = addLog({type: s.kind === 'practice' ? 'practice' : 'attempt', lesson_id: c.lesson_id, card_id: c.id, stage, result, cause: cause || '', ms});
   s.lastLog = l.log_id;
-  if (s.kind === 'review') { s.first = s.first || {}; if (!(c.id in s.first)) s.first[c.id] = result; }
+  if (s.kind === 'review' || s.kind === 'practice') { s.first = s.first || {}; if (!(c.id in s.first)) s.first[c.id] = result; }
   if (s.kind === 'review' || s.kind === 'practice') {
     s.stats[stage][result === 'wrong' ? 1 : 0]++;
     if (result === 'wrong') { s.queue.push(c.id); if (!s.wrongIds.includes(c.id)) s.wrongIds.push(c.id); }
@@ -762,7 +776,7 @@ function viewHome() {
   if (S.session && S.session.stage !== 'done') h += `<div class="box row"><div class="grow">하던 회차가 있어 · ${S.session.kind === 'review' ? T(S.session.lesson) : esc(S.session.title)}</div><button class="b p s" onclick="go('session')">이어하기</button></div>`;
   const modeTxt = p.m === 'rest' ? '오늘은 쉬는 날이야. 돌아온 복습은 내일로 넘어가.' : p.m === 'minimum' ? `최소량 모드야. 새 단원 없이 초반 단계 복습만${p.overdueHidden ? ` (미룬 복습 ${p.overdueHidden}개)` : ''}.` : '';
   h += `<div class="box"><div class="row"><div class="grow"><div style="font-size:20px;font-weight:700">오늘 숙제</div>
-    <div class="sub">${p.m === 'rest' ? '쉬는 날' : `새 단원 ${p.fresh.length}개 + 복습 ${p.review.length}개 · 예상 ${mins(p.sec)}분`}${p.sp.real ? '' : ' (기본 속도 기준)'}</div></div></div>
+    <div class="sub">${p.m === 'rest' ? '쉬는 날' : `새 단원 ${p.fresh.length}개 + 복습 ${p.review.length}개 · 예상 ${mins(p.sec)}분`}${p.sp.real ? '' : ' (기본 속도 기준)'}<div class="tiny">예상 시간은 OX·단답·백지만 · 개념 학습과 문제 풀이 시간은 빠져 있어</div></div></div></div>
     ${p.sec / 60 > budget && p.m !== 'rest' ? `<div class="warn tiny" style="margin-top:6px">하루 예산 ${budget}분을 넘어. 밀린 복습부터 해.</div>` : ''}
     ${modeTxt ? `<div class="note">${modeTxt}</div>` : ''}
     <div class="btns">${p.m === 'normal' ? `<button class="b s" onclick="setMode('rest')">쉬는 날</button><button class="b s" onclick="setMode('minimum')">최소량</button>` : `<button class="b s" onclick="setMode('normal')">평소대로 되돌리기</button>`}</div>
@@ -820,10 +834,10 @@ function viewAll() {
       const st = `${levelOf(id)}${s.sessions ? ` · ${s.sessions}회차 · 다음 ${s.next ? md(s.next) : '-'}` : ''}`;
       const solved = L.problems.filter(p => d.att.has(p.id)).length;
       const key = [id, L.info.title, L.info.subject, BOOKN[bk] || bk, ...Object.values(L.points).map(p => p.question || ''), ...Object.values(L.points).map(p => p.keywords || '')].join(' ').toLowerCase();
-      h += `<div class="box ubox" data-s="${esc(L.info.subject)}" data-k="${esc(key)}"><div class="row"><div class="grow"><div>${T(id)}</div><div class="tiny">${esc(id)} · ${st} · 문제 ${solved}/${L.problems.length} · 약 ${mins(lessonSec(id, sp))}분</div></div></div>
+      h += `<div class="box ubox" data-s="${esc(L.info.subject)}" data-k="${esc(key)}"><div class="row"><div class="grow"><div>${T(id)}</div><div class="tiny">${esc(id)} · ${st} · ${L.problems.length ? `문제 ${solved}/${L.problems.length}` : '문제 없음'} · 약 ${mins(lessonSec(id, sp))}분</div></div></div>
     <div class="tiny">${esc(L.info.subject)}${lessonRange(id).length ? ' · ' + lessonRange(id).slice(0, 2).map(esc).join(', ') : ''}</div>
     ${S.prac === id ? `<div class="btns"><button class="b s" onclick="practiceLesson('${J(id)}','ox')">OX만</button><button class="b s" onclick="practiceLesson('${J(id)}','short')">단답만</button><button class="b s" onclick="practiceLesson('${J(id)}','all')">전체</button><button class="b s" onclick="S.prac=null;render()">취소</button></div>` : ''}
-    <div class="btns"><button class="b s" onclick="startReview('${J(id)}')">회차 시작</button><button class="b s" onclick="startReview('${J(id)}', true)">학습 화면</button><button class="b s" onclick="S.prac='${J(id)}';render()">연습</button>${s.sessions || solved ? `<button class="b s bad" onclick="resetLesson('${J(id)}')">초기화</button>` : ''}<button class="b s" onclick="startProblems(M.by['${J(id)}'].problems.filter(p=>!derive().susp.has(p.id)).map(p=>p.id),M.by['${J(id)}'].info.title+' 문제')">문제 풀기</button></div></div>`;
+    <div class="btns"><button class="b s" onclick="startReview('${J(id)}')">회차 시작</button><button class="b s" onclick="startReview('${J(id)}', true)">학습 화면</button><button class="b s" onclick="S.prac='${J(id)}';render()">연습</button>${s.sessions || solved ? `<button class="b s bad" onclick="resetLesson('${J(id)}')">초기화</button>` : ''}${L.problems.length ? `<button class="b s" onclick="startProblems(M.by['${J(id)}'].problems.filter(p=>!derive().susp.has(p.id)).map(p=>p.id),M.by['${J(id)}'].info.title+' 문제')">문제 풀기</button>` : `<button class="b s" disabled title="이 단원엔 연결된 문제가 없어">문제 없음</button>`}</div></div>`;
     });
     h += '</details>';
   });
@@ -865,6 +879,15 @@ function typeset() {
     renderMathInElement($app, {delimiters: [{left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false}], throwOnError: false, ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'input']});
   } catch (e) {}
 }
+// 회차 결과: 카드마다 첫 시도만 센다 (애매는 따로). 틀려서 다시 나온 건 '재시도'로만
+function firstSum(s, kind) {
+  const f = Object.entries(s.first || {}).filter(([id]) => (M.card(id) || {}).kind === kind).map(([, r]) => r);
+  const st = kind === 'ox' ? 'ox' : 'short', retry = (s.stats[st] || [0, 0])[1];
+  const label = kind === 'ox' ? 'OX' : '단답';
+  if (!f.length) return `${label} 없음`;
+  const ok = f.filter(r => r === 'correct').length, hard = f.filter(r => r === 'hard').length, bad = f.filter(r => r === 'wrong').length;
+  return `${label} ${f.length}개: 첫 시도 맞음 ${ok}${hard ? ` · 애매 ${hard}` : ''}${bad ? ` · 틀림 ${bad}` : ''}${retry ? ` · 재시도 ${retry}번 뒤 모두 통과` : ''}`;
+}
 function viewPointStat(ps) {
   if (!ps || !ps.length) return '';
   const weak = ps.filter(p => p.st !== 'ok').sort((a, b) => (a.st === 'bad' ? 0 : 1) - (b.st === 'bad' ? 0 : 1)), ok = ps.length - weak.length;
@@ -877,11 +900,11 @@ function viewSession() {
   const s = S.session;
   const head = (label, n, tot) => `<div class="row sub" style="margin-bottom:6px"><span class="grow">${s.kind === 'review' ? T(s.lesson) : esc(s.title)} · ${label}</span>${tot ? `<span>${n}/${tot}</span>` : ''}<button class="b s" style="margin-left:8px" onclick="go('home')">나가기</button></div>`;
   if (s.stage === 'done') {
-    if (s.kind === 'practice') return head('끝') + `<div class="box"><div style="font-size:20px;font-weight:700">연습 끝</div><div class="sub">맞음 ${s.stats.ox[0] + s.stats.short[0]} · 틀림 ${s.stats.ox[1] + s.stats.short[1]} (다시 나온 것 포함)</div><div class="tiny" style="margin-top:6px">연습은 복습 일정에 영향을 주지 않아.</div><div class="btns"><button class="b" onclick="startPractice(S.session.orig, S.session.title)">한 번 더</button><button class="b p" onclick="endSession()">홈으로</button></div></div>`;
-    if (s.kind === 'problem') return head('끝') + `<div class="box"><div style="font-size:20px;font-weight:700">문제 끝</div><div class="sub">맞음 ${s.stats.ok} · 틀림 ${s.stats.bad}</div><div class="btns"><button class="b" onclick="undo()" ${s.hist.length ? '' : 'disabled'}>마지막 되돌리기</button><button class="b p" onclick="endSession()">홈으로</button></div></div>`;
+    if (s.kind === 'practice') return head('끝') + `<div class="box"><div style="font-size:20px;font-weight:700">연습 끝</div><div class="sub">${firstSum(s, 'ox')}<br>${firstSum(s, 'short')}</div><div class="tiny" style="margin-top:6px">연습은 복습 일정에 영향을 주지 않아.</div><div class="btns"><button class="b" onclick="startPractice(S.session.orig, S.session.title)">한 번 더</button><button class="b p" onclick="endSession()">홈으로</button></div></div>`;
+    if (s.kind === 'problem') return head('끝') + `<div class="box"><div style="font-size:20px;font-weight:700">문제 끝</div><div class="sub">맞음 ${s.stats.ok} · 틀림 ${s.stats.bad}${s.skipped ? ` · 자료 없어 건너뜀 ${s.skipped} (채점 제외)` : ''}</div><div class="btns"><button class="b" onclick="undo()" ${s.hist.length ? '' : 'disabled'}>마지막 되돌리기</button><button class="b p" onclick="endSession()">홈으로</button></div></div>`;
     const sc = derive().sched[s.lesson];
     return head('끝') + `<div class="box"><div style="font-size:20px;font-weight:700">회차 끝</div>
-      <div class="sub">${s.rate == null ? '채점할 문항이 없어 미측정 (복습 단계는 그대로)' : `${s.rateKind === 'first' ? '첫 시도 정답률' : s.hinted ? '백지(힌트)' : '백지'} ${Math.round((s.hinted ? s.rawRate : s.rate) * 100)}%`} · ${levelOf(s.lesson)} · OX ${s.stats.ox[0]}/${s.stats.ox[0] + s.stats.ox[1]} · 단답 ${s.stats.short[0]}/${s.stats.short[0] + s.stats.short[1]}</div>
+      <div class="sub">${s.rate == null ? '채점할 문항이 없어 미측정 (복습 단계는 그대로)' : `${s.rateKind === 'first' ? '첫 시도 정답률' : s.hinted ? '백지(힌트)' : '백지'} ${Math.round((s.hinted ? s.rawRate : s.rate) * 100)}%`} · ${levelOf(s.lesson)}</div><div class="sub" style="margin-top:4px">${firstSum(s, 'ox')}<br>${firstSum(s, 'short')}</div>
       <div style="margin-top:8px">다음 복습: <b>${sc.next ? sc.next : '-'}</b>${sc.next ? ` (${diffDays(today(), sc.next)}일 뒤)` : ''}</div>
       ${s.hinted ? `<div class="tiny" style="margin-top:6px">키워드 힌트를 봐서 이번엔 단계 유지. 다음엔 힌트 없이.</div>` : ''}
       ${viewPointStat(s.pointStat)}
@@ -922,10 +945,13 @@ function viewSession() {
   } else if (s.kind !== 'problem') {
     if (!s.shown) h += `<div class="btns"><button class="b p" style="flex:1" onclick="S.session.shown=true;save();render()">정답 보기<span class="kbd">Space</span></button></div>`;
     else h += ans(hl(c.answer, c.keywords)) + `<div class="btns g3"><button class="b ok" onclick="rate('correct')">맞음<span class="kbd">1</span></button><button class="b mid" onclick="rate('hard')">애매<span class="kbd">2</span></button><button class="b bad" onclick="rate('wrong')">틀림<span class="kbd">3</span></button></div>`;
+  } else if (needFig(c) && !IMG.idx[c.id] && !(s.orig_ok || {})[c.id] && !s.shown && s.pick == null) {
+    h += `<div class="note" style="margin-top:10px">이 문제는 그림·도표가 있어야 풀 수 있는데 이 기기에 그 자료가 없어. 원본(교재·시험지)을 보고 풀거나, 건너뛰면 채점·점수에서 빠져.</div><div class="btns"><button class="b" onclick="skipCard()">건너뛰기 (채점 안 함)</button><button class="b p" onclick="S.session.orig_ok=S.session.orig_ok||{};S.session.orig_ok[curCard().id]=1;save();render()">원본 보고 풀게</button></div>`;
   } else if (mcOf(c)) {
     h += mcView(c, s);
   } else {
-    if (!s.shown) h += `<div class="tiny" style="margin-top:8px">${/첫 수는\?\s*$/.test(c.question) ? '어떻게 시작할지 머릿속으로 정한 다음 확인해.' : IMG.idx[c.id] ? '풀고 나서 정답을 확인해.' : '교재에서 풀고 나서 정답을 확인해. (설정 → 그림 묶음을 넣으면 문제가 여기 떠)'}</div><div class="btns"><button class="b p" style="flex:1" onclick="S.session.shown=true;save();render()">정답 보기<span class="kbd">Space</span></button></div>`;
+    const multi = /[,，]|\(1\)|①.*②/.test(String(c.answer || '').split('\n')[0]);
+    if (!s.shown) h += `${multi ? '<div class="note" style="margin-top:8px">답이 여러 개인 문제야. 직접 채점하고, 전부 맞아야 \'맞음\'으로 눌러.</div>' : ''}<div class="tiny" style="margin-top:8px">${/첫 수는\?\s*$/.test(c.question) ? '어떻게 시작할지 머릿속으로 정한 다음 확인해.' : IMG.idx[c.id] ? '풀고 나서 정답을 확인해.' : '교재에서 풀고 나서 정답을 확인해. (설정 → 그림 묶음을 넣으면 문제가 여기 떠)'}</div><div class="btns"><button class="b p" style="flex:1" onclick="S.session.shown=true;save();render()">정답 보기<span class="kbd">Space</span></button></div>`;
     else h += ans(esc(c.answer)) + `<div class="btns"><button class="b ok" style="flex:1" onclick="rate('correct')">맞음<span class="kbd">1</span></button></div>
       <div class="tiny" style="margin-top:10px">틀렸으면 이유를 골라</div><div class="btns g3"><button class="b bad" onclick="rate('wrong','개념')">개념<span class="kbd">2</span></button><button class="b bad" onclick="rate('wrong','자료해석')">자료 해석<span class="kbd">3</span></button><button class="b bad" onclick="rate('wrong','실수')">실수<span class="kbd">4</span></button></div>`;
   }
@@ -1236,6 +1262,8 @@ function mathPt(t, kws) {
 }
 function bodyHtml(st) {
   const t = String(st.p.answer || '');
+  // 수학 포인트(개념:/예제: 줄)가 먼저 — 예제 답 줄 '→'를 영어 지문으로 오인하지 않게
+  if (/^(개념|공식|주의|예제):/m.test(t)) return mathPt(t, st.kws);
   // 기출 지문: "영어 문장\n→ 해석" 줄 쌍
   if (/^→ /m.test(t)) {
     const [head, ...rest] = t.split(/\n\n/); const body = rest.join('\n\n');
@@ -1245,7 +1273,6 @@ function bodyHtml(st) {
       : /^\*/.test(line) ? `<p class="tiny">${esc(line)}</p>`
       : `<p class="en">${esc(line).replace(/‹(.*?)›/g, '<u>$1</u>')}${enBtn(line, 2)}</p>`).join('');
   }
-  if (/^(개념|공식|주의|예제):/m.test(t)) return mathPt(t, st.kws);
   return t.split(/(?<=다\.)\s+|(?<=\.)\s+(?=[가-힣A-Z])/).filter(Boolean).map((x, k) => `<p${k ? '' : ' class="lead"'}>${hl(x, st.kws)}</p>`).join('');
 }
 // 단어 주석: "이미지: …\n어감: (−) …" 형식이면 줄마다 라벨, 아니면 한 줄 뉘앙스

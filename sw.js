@@ -1,6 +1,6 @@
 // Atlas 오프라인 캐시 — 화면 파일 + 수식 파일(katex/). 시트 요청은 건드리지 않음
 // 'atlas-img'는 IndexedDB가 없는 기기의 그림 저장소라 정리할 때 지우지 않는다
-const CACHE = 'atlas-v4';
+const CACHE = 'atlas-v5';
 // 수식 글꼴도 미리 받아 둔다 (없는 파일이 있어도 설치는 계속)
 const FONTS = ['Main-Regular', 'Main-Bold', 'Main-Italic', 'Main-BoldItalic', 'Math-Italic', 'Math-BoldItalic', 'AMS-Regular', 'Size1-Regular', 'Size2-Regular', 'Size3-Regular', 'Size4-Regular', 'Caligraphic-Regular']
   .map(n => './katex/fonts/KaTeX_' + n + '.woff2');
