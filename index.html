@@ -1061,7 +1061,7 @@ function viewSet() {
   <div class="btns"><button class="b s" onclick="sync(true)">지금 동기화</button><button class="b s" onclick="backup()">기록 백업 파일 받기</button></div>
   <div class="tiny" style="margin-top:10px">아이폰은 홈 화면에 추가해서 써야 기기 기록이 안 지워져. 공유 버튼 → 홈 화면에 추가.</div></div>
   <h2>자료 가져오기</h2><div class="box">
-  <div class="tiny">GPT가 만든 JSON 파일을 골라. 여러 개 한 번에 돼. 같은 ID는 내용만 고쳐지고 새 ID는 추가돼. 학습 기록은 그대로야.<br>문제·그림 묶음(zip)도 여기서 넣어. 그림은 시트·깃허브로 안 가고 이 기기에만 저장돼서, 기기마다 한 번씩 넣어야 해.</div>
+  <div class="tiny">GPT가 만든 JSON 파일을 골라. 여러 개 한 번에 돼. 같은 ID는 내용만 고쳐지고 새 ID는 추가돼. 학습 기록은 그대로야.<br>단원 교체 파일(replace:true)은 그 단원의 옛 카드 중 새 파일에 없는 걸 숨기고, 패치 파일(patch)은 지정한 칸만 바꿔.<br>문제·그림 묶음(zip)도 여기서 넣어. 그림은 시트·깃허브로 안 가고 이 기기에만 저장돼서, 기기마다 한 번씩 넣어야 해.</div>
   <div class="btns"><label class="b s" style="display:inline-flex;align-items:center;cursor:pointer">파일 고르기<input type="file" accept=".json,application/json,.zip,application/zip" multiple style="display:none" onchange="importPick(this.files)"></label></div>
   ${importView()}${imgImportView()}<div class="tiny" style="margin-top:8px">이 기기 그림 ${Object.keys(IMG.idx).filter(k => IMG.idx[k].file).length}장${Object.keys(IMG.idx).length ? ` · <a href="#" onclick="imgClear();return false">그림 전부 지우기</a>` : ''}</div></div>
   <h2>초기화</h2><div class="box">
@@ -1131,6 +1131,7 @@ function convertLessons(data, file, startOrder) {
 }
 async function importPick(files) {
   files = [...(files || [])]; if (!files.length) return;
+  if (navigator.onLine && cfg.key) { try { await sync(true); } catch (e) {} } // 패치·교체는 최신 시트 기준으로 계산
   const haveL = new Set((S.content?.lessons || []).map(l => l.lesson_id)), haveC = new Set((S.content?.cards || []).map(c => c.id));
   let order = Math.max(0, ...(S.content?.lessons || []).map(l => +l.order || 0)) + 1;
   const all = {lessons: [], cards: [], errors: [], warns: [], files: files.map(f => f.name)};
@@ -1144,8 +1145,9 @@ async function importPick(files) {
       if (data.schema === 'atlas-k1') { const k = k1ToV3(data); all.warns.push(...k.warn.map(x => `${f.name} 변환: ${x}`)); all.errors.push(...k.err.map(x => `${f.name} 변환: ${x}`)); data = k.out; }
       if (data.pack && data.items) { all.errors.push(`${f.name}: 그림 목록 파일이야. 이미지가 든 zip을 통째로 골라`); continue; }
       if (data.kind === 'lecture_supplement') { const r = supplementRows(data, f.name); all.cards.push(...r.C); all.errors.push(...r.err); all.warns.push(...r.warn); all.flags = (all.flags || []).concat(r.flags); continue; }
-      if (data.patch && !data.lessons) { all.errors.push(`${f.name}: 패치 파일은 아직 직접 못 넣어 · Claude한테 줘`); continue; }
+      if (data.patch && !data.lessons) { const r = patchRows(data, f.name); all.cards.push(...r.C); all.errors.push(...r.err); all.warns.push(...r.warn); continue; }
       const r = convertLessons(data, f.name, order);
+      if (data.replace === true) (all.replaceIds = all.replaceIds || []).push(...r.L.map(l => l.lesson_id));
       r.L.forEach(l => { if (haveL.has(l.lesson_id)) { const old = S.content.lessons.find(x => x.lesson_id === l.lesson_id); l.order = old.order; } else order++; });
       all.lessons.push(...r.L); all.cards.push(...r.C); all.errors.push(...r.err); all.warns.push(...r.warn);
     } catch (e) { all.errors.push(`${f.name}: JSON을 읽을 수 없음 (${e.message})`); }
@@ -1156,6 +1158,10 @@ async function importPick(files) {
   const batchPts = new Set(all.cards.filter(c => c.kind === 'point').map(c => c.id));
   all.errors = all.errors.filter(e => { const m = e.match(/연결된 포인트\(([^)]+)\)가 없음/); return !(m && batchPts.has(m[1])); });
   const seen = new Set(); all.cards.forEach(c => { if (seen.has(c.id)) all.errors.push(`${c.id}: 가져올 파일 안에서 ID 중복`); seen.add(c.id); });
+  // 단원 교체(replace:true): 그 단원의 옛 카드 중 새 파일에 없는 건 지우지 않고 숨김(retired) — 학습 기록은 그대로
+  all.retired = [];
+  (all.replaceIds || []).forEach(lid => (S.content?.cards || []).filter(c => c.lesson_id === lid && c.status !== 'retired' && !seen.has(c.id))
+    .forEach(c => { all.retired.push(c.id); all.cards.push(Object.assign({}, c, {status: 'retired', updated: today()})); }));
   all.newL = all.lessons.filter(l => !haveL.has(l.lesson_id)).length;
   all.newC = all.cards.filter(c => !haveC.has(c.id)).length;
   all.updC = all.cards.length - all.newC;
@@ -1166,11 +1172,38 @@ async function importPick(files) {
   all.cards.forEach(c => { const o = oldBy.get(c.id); if (!o) return; const f = F.filter(k => String(o[k] ?? '') !== String(c[k] ?? '')); if (f.length) all.diffs.push({id: c.id, f, o, c}); });
   IMP = all; render();
 }
+// 패치 파일: {"patch":[{"id":"…","field":"answer","value":"새 값"} | {"id":"…","field":"question","find":"바꿀 부분","replace":"새 부분"}]}
+// 시트의 현재 카드 한 줄을 복사해서 그 칸만 바꾼 뒤 기존 가져오기(같은 ID 덮어쓰기)로 넣는다
+const PATCH_F = ['question', 'answer', 'keywords', 'note', 'status', 'needs_original', 'type', 'point_id', 'source'];
+function patchRows(data, file) {
+  const C = [], err = [], warn = [], by = new Map((S.content?.cards || []).map(c => [c.id, c])), out = new Map();
+  (data.patch || []).forEach((p, i) => {
+    const at = `${file} ${i + 1}번째 (${p.id || 'ID 없음'})`;
+    const base = out.get(p.id) || by.get(p.id);
+    if (!base) { err.push(`${at}: 시트에 없는 카드`); return; }
+    if (!PATCH_F.includes(p.field)) { err.push(`${at}: 바꿀 수 없는 칸 '${p.field}'`); return; }
+    const old = String(base[p.field] ?? ''); let v;
+    if ('find' in p) {
+      const n = old.split(p.find).length - 1;
+      if (n !== 1) { err.push(`${at}: 찾을 글이 ${n ? n + '번 나와서 어디를 바꿀지 모름' : '없음'}`); return; }
+      v = old.replace(p.find, p.replace ?? '');
+    } else if ('value' in p) v = String(p.value);
+    else { err.push(`${at}: value 또는 find/replace가 없음`); return; }
+    if (p.field === 'status' && !['active', 'retired'].includes(v)) { err.push(`${at}: status는 active/retired만`); return; }
+    if (p.field === 'needs_original' && !['TRUE', 'FALSE'].includes(v)) { err.push(`${at}: needs_original은 TRUE/FALSE만`); return; }
+    if (v === old) warn.push(`${at}: 이미 같은 값`);
+    out.set(p.id, Object.assign({}, base, {[p.field]: v, updated: today()}));
+  });
+  out.forEach(c => C.push(c));
+  if (!(data.patch || []).length) err.push(`${file}: patch 목록이 비어 있음`);
+  return {C, err, warn};
+}
 function importView() {
   if (!IMP) return '';
   const e = IMP.errors, w = IMP.warns;
   return `<div style="margin-top:12px"><div class="tiny">${IMP.files.map(esc).join(', ')}</div>
     <div style="margin-top:6px">단원 ${IMP.lessons.length}개 (새 ${IMP.newL}) · 문항 ${IMP.cards.length}줄 (새 ${IMP.newC}, 내용 바뀜 ${IMP.diffs.length}, 그대로 ${IMP.updC - IMP.diffs.length})</div>
+    ${IMP.retired && IMP.retired.length ? `<div class="tiny" style="margin-top:6px">단원 교체: 새 파일에 없는 옛 카드 ${IMP.retired.length}장은 숨김 처리 (지우지 않음 · 기록 유지)<br>${IMP.retired.slice(0, 8).map(esc).join(', ')}${IMP.retired.length > 8 ? ' …' : ''}</div>` : ''}
     ${IMP.diffs.length ? `<div class="tiny" style="margin-top:6px">바뀌는 예시 (원래 내용은 시트 backup 탭에 남음)</div><div class="box list" style="margin-top:4px">${IMP.diffs.slice(0, 6).map(d => `<div class="it tiny"><b>${esc(d.id)}</b> · ${d.f.map(esc).join(', ')}<br>${d.f.slice(0, 2).map(k => `<span style="color:var(--bad)">${esc(String(d.o[k] ?? '').slice(0, 60))}</span> → <span class="okc">${esc(String(d.c[k] ?? '').slice(0, 60))}</span>`).join('<br>')}</div>`).join('')}${IMP.diffs.length > 6 ? `<div class="it tiny">… 외 ${IMP.diffs.length - 6}줄</div>` : ''}</div>` : ''}
     ${e.length ? `<div class="warn" style="margin-top:6px">오류 ${e.length}개 · 고치기 전엔 못 넣어</div><div class="tiny warn">${e.slice(0, 15).map(esc).join('<br>')}${e.length > 15 ? '<br>…' : ''}</div>` : '<div class="okc tiny" style="margin-top:6px">형식 검사 통과</div>'}
     ${w.length ? `<div class="tiny" style="margin-top:6px;color:var(--mid)">참고 ${w.length}개: ${w.slice(0, 8).map(esc).join(' / ')}${w.length > 8 ? ' …' : ''}</div>` : ''}
@@ -1178,7 +1211,7 @@ function importView() {
 }
 async function importSend() {
   if (!IMP || IMP.errors.length) return;
-  if (!confirm(`시트에 단원 ${IMP.lessons.length}개, 문항 ${IMP.cards.length}줄을 넣을까?\n새 ${IMP.newC}줄 추가, 기존 ${IMP.diffs.length}줄은 내용이 바뀌어 (원래 내용은 backup 탭에 남음).`)) return;
+  if (!confirm(`시트에 단원 ${IMP.lessons.length}개, 문항 ${IMP.cards.length}줄을 넣을까?\n새 ${IMP.newC}줄 추가, 기존 ${IMP.diffs.length}줄은 내용이 바뀌어${IMP.retired && IMP.retired.length ? ` (그중 옛 카드 ${IMP.retired.length}장은 숨김)` : ''} (원래 내용은 backup 탭에 남음).`)) return;
   if (!cfg.key || !navigator.onLine) { toast('온라인 상태에서 키가 있어야 해'); return; }
   toast('넣는 중…');
   try {
