@@ -1,24 +1,187 @@
-// Atlas 오프라인 캐시 — 화면 파일 + 수식 파일(katex/). 시트 요청은 건드리지 않음
-// 'atlas-img'는 IndexedDB가 없는 기기의 그림 저장소라 정리할 때 지우지 않는다
-const CACHE = 'atlas-v5';
-// 수식 글꼴도 미리 받아 둔다 (없는 파일이 있어도 설치는 계속)
-const FONTS = ['Main-Regular', 'Main-Bold', 'Main-Italic', 'Main-BoldItalic', 'Math-Italic', 'Math-BoldItalic', 'AMS-Regular', 'Size1-Regular', 'Size2-Regular', 'Size3-Regular', 'Size4-Regular', 'Caligraphic-Regular']
-  .map(n => './katex/fonts/KaTeX_' + n + '.woff2');
-self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(async c => {
-  await c.addAll(['./', './index.html', './katex/katex.min.css', './katex/katex.min.js', './katex/auto-render.min.js']);
-  await Promise.all(FONTS.map(f => c.add(f).catch(() => null)));
-})); });
-self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'atlas-img' && k !== 'atlas-kv').map(k => caches.delete(k)))).then(() => self.clients.claim())));
-self.addEventListener('fetch', e => {
-  const u = new URL(e.request.url);
-  if (e.request.method !== 'GET') return;
-  if (u.origin !== location.origin) return;
-  // 수식 파일(katex/): 저장소에 같이 올린 고정 파일이라 저장해 둔 것을 먼저 씀
-  if (u.pathname.includes('/katex/')) {
-    e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(r => { if (r.ok) { const cp = r.clone(); caches.open(CACHE).then(c => c.put(e.request, cp)); } return r; })));
-    return;
-  }
-  // 화면 파일: 온라인이면 새 파일, 오프라인이면 저장해 둔 파일
-  e.respondWith(fetch(e.request).then(r => { const cp = r.clone(); caches.open(CACHE).then(c => c.put(e.request, cp)); return r; })
-    .catch(() => caches.match(e.request).then(r => r || caches.match('./index.html'))));
-});
+// Atlas v36. Only local, public application assets belong in this cache.
+// User records, imported images, and synchronization requests stay separate.
+const CACHE='atlas-shell-36';
+const FILES=[
+ "./atlas-icon.svg",
+ "./atlas-ui.js",
+ "./atlas.css",
+ "./fonts/fonts.css",
+ "./fonts/icons.woff2",
+ "./fonts/jetbrains-mono-cyrillic-ext-wght-normal.woff2",
+ "./fonts/jetbrains-mono-cyrillic-wght-normal.woff2",
+ "./fonts/jetbrains-mono-greek-wght-normal.woff2",
+ "./fonts/jetbrains-mono-latin-ext-wght-normal.woff2",
+ "./fonts/jetbrains-mono-latin-wght-normal.woff2",
+ "./fonts/jetbrains-mono-vietnamese-wght-normal.woff2",
+ "./fonts/noto-sans-kr-0-wght-normal.woff2",
+ "./fonts/noto-sans-kr-1-wght-normal.woff2",
+ "./fonts/noto-sans-kr-10-wght-normal.woff2",
+ "./fonts/noto-sans-kr-100-wght-normal.woff2",
+ "./fonts/noto-sans-kr-101-wght-normal.woff2",
+ "./fonts/noto-sans-kr-102-wght-normal.woff2",
+ "./fonts/noto-sans-kr-103-wght-normal.woff2",
+ "./fonts/noto-sans-kr-104-wght-normal.woff2",
+ "./fonts/noto-sans-kr-105-wght-normal.woff2",
+ "./fonts/noto-sans-kr-106-wght-normal.woff2",
+ "./fonts/noto-sans-kr-107-wght-normal.woff2",
+ "./fonts/noto-sans-kr-108-wght-normal.woff2",
+ "./fonts/noto-sans-kr-109-wght-normal.woff2",
+ "./fonts/noto-sans-kr-11-wght-normal.woff2",
+ "./fonts/noto-sans-kr-110-wght-normal.woff2",
+ "./fonts/noto-sans-kr-111-wght-normal.woff2",
+ "./fonts/noto-sans-kr-112-wght-normal.woff2",
+ "./fonts/noto-sans-kr-113-wght-normal.woff2",
+ "./fonts/noto-sans-kr-114-wght-normal.woff2",
+ "./fonts/noto-sans-kr-115-wght-normal.woff2",
+ "./fonts/noto-sans-kr-116-wght-normal.woff2",
+ "./fonts/noto-sans-kr-117-wght-normal.woff2",
+ "./fonts/noto-sans-kr-118-wght-normal.woff2",
+ "./fonts/noto-sans-kr-119-wght-normal.woff2",
+ "./fonts/noto-sans-kr-12-wght-normal.woff2",
+ "./fonts/noto-sans-kr-13-wght-normal.woff2",
+ "./fonts/noto-sans-kr-14-wght-normal.woff2",
+ "./fonts/noto-sans-kr-15-wght-normal.woff2",
+ "./fonts/noto-sans-kr-16-wght-normal.woff2",
+ "./fonts/noto-sans-kr-17-wght-normal.woff2",
+ "./fonts/noto-sans-kr-18-wght-normal.woff2",
+ "./fonts/noto-sans-kr-19-wght-normal.woff2",
+ "./fonts/noto-sans-kr-2-wght-normal.woff2",
+ "./fonts/noto-sans-kr-20-wght-normal.woff2",
+ "./fonts/noto-sans-kr-21-wght-normal.woff2",
+ "./fonts/noto-sans-kr-22-wght-normal.woff2",
+ "./fonts/noto-sans-kr-23-wght-normal.woff2",
+ "./fonts/noto-sans-kr-24-wght-normal.woff2",
+ "./fonts/noto-sans-kr-25-wght-normal.woff2",
+ "./fonts/noto-sans-kr-26-wght-normal.woff2",
+ "./fonts/noto-sans-kr-27-wght-normal.woff2",
+ "./fonts/noto-sans-kr-28-wght-normal.woff2",
+ "./fonts/noto-sans-kr-29-wght-normal.woff2",
+ "./fonts/noto-sans-kr-3-wght-normal.woff2",
+ "./fonts/noto-sans-kr-30-wght-normal.woff2",
+ "./fonts/noto-sans-kr-31-wght-normal.woff2",
+ "./fonts/noto-sans-kr-32-wght-normal.woff2",
+ "./fonts/noto-sans-kr-33-wght-normal.woff2",
+ "./fonts/noto-sans-kr-34-wght-normal.woff2",
+ "./fonts/noto-sans-kr-35-wght-normal.woff2",
+ "./fonts/noto-sans-kr-36-wght-normal.woff2",
+ "./fonts/noto-sans-kr-37-wght-normal.woff2",
+ "./fonts/noto-sans-kr-38-wght-normal.woff2",
+ "./fonts/noto-sans-kr-39-wght-normal.woff2",
+ "./fonts/noto-sans-kr-4-wght-normal.woff2",
+ "./fonts/noto-sans-kr-40-wght-normal.woff2",
+ "./fonts/noto-sans-kr-41-wght-normal.woff2",
+ "./fonts/noto-sans-kr-42-wght-normal.woff2",
+ "./fonts/noto-sans-kr-43-wght-normal.woff2",
+ "./fonts/noto-sans-kr-44-wght-normal.woff2",
+ "./fonts/noto-sans-kr-45-wght-normal.woff2",
+ "./fonts/noto-sans-kr-46-wght-normal.woff2",
+ "./fonts/noto-sans-kr-47-wght-normal.woff2",
+ "./fonts/noto-sans-kr-48-wght-normal.woff2",
+ "./fonts/noto-sans-kr-49-wght-normal.woff2",
+ "./fonts/noto-sans-kr-5-wght-normal.woff2",
+ "./fonts/noto-sans-kr-50-wght-normal.woff2",
+ "./fonts/noto-sans-kr-51-wght-normal.woff2",
+ "./fonts/noto-sans-kr-52-wght-normal.woff2",
+ "./fonts/noto-sans-kr-53-wght-normal.woff2",
+ "./fonts/noto-sans-kr-54-wght-normal.woff2",
+ "./fonts/noto-sans-kr-55-wght-normal.woff2",
+ "./fonts/noto-sans-kr-56-wght-normal.woff2",
+ "./fonts/noto-sans-kr-57-wght-normal.woff2",
+ "./fonts/noto-sans-kr-58-wght-normal.woff2",
+ "./fonts/noto-sans-kr-59-wght-normal.woff2",
+ "./fonts/noto-sans-kr-6-wght-normal.woff2",
+ "./fonts/noto-sans-kr-60-wght-normal.woff2",
+ "./fonts/noto-sans-kr-61-wght-normal.woff2",
+ "./fonts/noto-sans-kr-62-wght-normal.woff2",
+ "./fonts/noto-sans-kr-63-wght-normal.woff2",
+ "./fonts/noto-sans-kr-64-wght-normal.woff2",
+ "./fonts/noto-sans-kr-65-wght-normal.woff2",
+ "./fonts/noto-sans-kr-66-wght-normal.woff2",
+ "./fonts/noto-sans-kr-67-wght-normal.woff2",
+ "./fonts/noto-sans-kr-68-wght-normal.woff2",
+ "./fonts/noto-sans-kr-69-wght-normal.woff2",
+ "./fonts/noto-sans-kr-7-wght-normal.woff2",
+ "./fonts/noto-sans-kr-70-wght-normal.woff2",
+ "./fonts/noto-sans-kr-71-wght-normal.woff2",
+ "./fonts/noto-sans-kr-72-wght-normal.woff2",
+ "./fonts/noto-sans-kr-73-wght-normal.woff2",
+ "./fonts/noto-sans-kr-74-wght-normal.woff2",
+ "./fonts/noto-sans-kr-75-wght-normal.woff2",
+ "./fonts/noto-sans-kr-76-wght-normal.woff2",
+ "./fonts/noto-sans-kr-77-wght-normal.woff2",
+ "./fonts/noto-sans-kr-78-wght-normal.woff2",
+ "./fonts/noto-sans-kr-79-wght-normal.woff2",
+ "./fonts/noto-sans-kr-8-wght-normal.woff2",
+ "./fonts/noto-sans-kr-80-wght-normal.woff2",
+ "./fonts/noto-sans-kr-81-wght-normal.woff2",
+ "./fonts/noto-sans-kr-82-wght-normal.woff2",
+ "./fonts/noto-sans-kr-83-wght-normal.woff2",
+ "./fonts/noto-sans-kr-84-wght-normal.woff2",
+ "./fonts/noto-sans-kr-85-wght-normal.woff2",
+ "./fonts/noto-sans-kr-86-wght-normal.woff2",
+ "./fonts/noto-sans-kr-87-wght-normal.woff2",
+ "./fonts/noto-sans-kr-88-wght-normal.woff2",
+ "./fonts/noto-sans-kr-89-wght-normal.woff2",
+ "./fonts/noto-sans-kr-9-wght-normal.woff2",
+ "./fonts/noto-sans-kr-90-wght-normal.woff2",
+ "./fonts/noto-sans-kr-91-wght-normal.woff2",
+ "./fonts/noto-sans-kr-92-wght-normal.woff2",
+ "./fonts/noto-sans-kr-93-wght-normal.woff2",
+ "./fonts/noto-sans-kr-94-wght-normal.woff2",
+ "./fonts/noto-sans-kr-95-wght-normal.woff2",
+ "./fonts/noto-sans-kr-96-wght-normal.woff2",
+ "./fonts/noto-sans-kr-97-wght-normal.woff2",
+ "./fonts/noto-sans-kr-98-wght-normal.woff2",
+ "./fonts/noto-sans-kr-99-wght-normal.woff2",
+ "./fonts/noto-sans-kr-cyrillic-wght-normal.woff2",
+ "./fonts/noto-sans-kr-latin-ext-wght-normal.woff2",
+ "./fonts/noto-sans-kr-latin-wght-normal.woff2",
+ "./fonts/noto-sans-kr-vietnamese-wght-normal.woff2",
+ "./index.html",
+ "./katex/auto-render.min.js",
+ "./katex/fonts/KaTeX_AMS-Regular.woff2",
+ "./katex/fonts/KaTeX_Caligraphic-Bold.woff2",
+ "./katex/fonts/KaTeX_Caligraphic-Regular.woff2",
+ "./katex/fonts/KaTeX_Fraktur-Bold.woff2",
+ "./katex/fonts/KaTeX_Fraktur-Regular.woff2",
+ "./katex/fonts/KaTeX_Main-Bold.woff2",
+ "./katex/fonts/KaTeX_Main-BoldItalic.woff2",
+ "./katex/fonts/KaTeX_Main-Italic.woff2",
+ "./katex/fonts/KaTeX_Main-Regular.woff2",
+ "./katex/fonts/KaTeX_Math-BoldItalic.woff2",
+ "./katex/fonts/KaTeX_Math-Italic.woff2",
+ "./katex/fonts/KaTeX_SansSerif-Bold.woff2",
+ "./katex/fonts/KaTeX_SansSerif-Italic.woff2",
+ "./katex/fonts/KaTeX_SansSerif-Regular.woff2",
+ "./katex/fonts/KaTeX_Script-Regular.woff2",
+ "./katex/fonts/KaTeX_Size1-Regular.woff2",
+ "./katex/fonts/KaTeX_Size2-Regular.woff2",
+ "./katex/fonts/KaTeX_Size3-Regular.woff2",
+ "./katex/fonts/KaTeX_Size4-Regular.woff2",
+ "./katex/fonts/KaTeX_Typewriter-Regular.woff2",
+ "./katex/katex.min.css",
+ "./katex/katex.min.js",
+ "./study.css"
+];
+const local=p=>new URL(p,self.registration.scope).href;
+const shell=new Set(FILES.map(local));
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+ const cache=await caches.open(CACHE);
+ for(let i=0;i<FILES.length;i+=12)await cache.addAll(FILES.slice(i,i+12).map(path=>new Request(local(path),{cache:'reload'})));
+ await self.skipWaiting();
+})()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+ await self.clients.claim();
+ for(const name of await caches.keys())if(name!==CACHE&&/^atlas-(v|shell-)\d+$/.test(name))await caches.delete(name);
+})()));
+self.addEventListener('fetch',event=>{
+ const req=event.request;
+ if(req.method!=='GET')return;
+ const url=new URL(req.url);
+ url.search='';url.hash='';
+ const key=url.href===local('./')?local('./index.html'):url.href;
+ if(!shell.has(key))return;
+ // An in-flight v35 font request can reopen its old cache during activation.
+ if(req.mode==='navigate')event.waitUntil(caches.delete('atlas-v5'));
+ event.respondWith(caches.open(CACHE).then(async cache=>(await cache.match(key))||fetch(req)))
+})
