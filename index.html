@@ -97,7 +97,7 @@ useTheme();theme.addEventListener?.('change',useTheme)
    복습일·숙제 계산은 전부 이 파일에서만 한다
    ========================================================= */
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwAkWC0xxBr00_IlAsPbWSLXedi29QGg70JCfoCaJkTsZ_iJbEj-UqS6UfO6nx6h1GiaQ/exec';
-const VERSION = '2026-12-14.37';
+const VERSION = '2026-12-14.38';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 작은 도구 ---------- */
@@ -189,6 +189,7 @@ const store = (() => {
 const S = {
   content: null,      // {lessons,cards,settings,goals}
   logs: [],           // 모든 기록 (_s = 시트에 올라감)
+  paused: [], backTo: [],
   session: null,      // 진행 중인 회차
   view: 'home',
   lastSync: null, syncing: false, syncMsg: '',
@@ -217,6 +218,7 @@ async function save() {
   try { const stored = await store.get('logs'); if (stored && stored.length) { const n = S.logs.length; S.logs = mergeLogs(stored, S.logs); if (S.logs.length !== n) D = null; } } catch (e) {}
   await store.set('logs', S.logs);
   await store.set('session', S.session);
+  await store.set('paused',S.paused);
   await store.set('lastSync', S.lastSync);
 }
 
@@ -437,21 +439,21 @@ function probDue(id, d) {
   return stage >= 3 ? null : due;
 }
 // Assume each future review passes. A start date is not a problem-completion date.
-function simulateAll(horizon=150){
+function simulateAll(horizon=150,todayMode){
   const d=derive(),t=today(),ctx=planningContext(),IV=intervals();
   const exam=setting('exam_date','2027-11-18');
   const st=Object.fromEntries(M.order.map(id=>[id,{...d.sched[id]}]));
   const days=[],finish={};let peak=0,peakDay=t,over=0;
   const done=M.order.filter(id=>st[id].sessionToday);
   for(let i=0,day=t;i<horizon;i++,day=addDays(day,1)){
-    const p=allocateDay(ctx,st,day,d.mode[day]||'normal',i?[]:done);
+    const p=allocateDay(ctx,st,day,(!i&&todayMode)||d.mode[day]||'normal',i?[]:done);
     for(const id of [...p.review,...p.fresh]){
       const s=st[id];s.first ||= day;s.sessions++;s.L++;
       s.next=addDays(day,IV[Math.min(s.L-1,IV.length-1)]);
       if(s.next>exam)s.next=exam<=day?addDays(day,1):exam;
     }
     const min=p.budgetSec/60;
-    days.push({day,min,fresh:p.fresh,review:p.review});
+    days.push({day,min,remaining:p.sec/60,fresh:p.fresh,review:p.review});
     if(min>peak){peak=min;peakDay=day}
     if(p.budgetSec>ctx.cap)over++;
   }
@@ -478,7 +480,7 @@ function scheduleRows() {
 }
 async function sync(manual) {
   if (S.syncing) return;
-  if (!cfg.key) { S.syncMsg = manual ? '설정에서 비밀 키를 넣어야 동기화돼' : ''; if (manual) render(); return; }
+  if (!cfg.key) { S.syncMsg = manual ? '설정에서 비밀 키를 입력해야 동기화돼요' : ''; if (manual) render(); return; }
   if (!navigator.onLine) { S.syncMsg = '오프라인 · 기기에 저장 중'; if (manual) render(); return; }
   S.syncing = true; S.syncMsg = '동기화 중…'; if (manual) render();
   try {
@@ -489,7 +491,7 @@ async function sync(manual) {
       hash: meta.hash || '', logFrom: meta.logFrom || 0};
     const g = await fetch(cfg.url, {method: 'POST', body: JSON.stringify(body)}).then(r => r.json());
     if (!g.ok) throw new Error(g.error || '실패');
-    if (g.logCount == null) throw new Error('Code.gs가 예전 버전이야. 새 Code.gs로 배포해줘');
+    if (g.logCount == null) throw new Error('Code.gs가 예전 버전이에요. 새 Code.gs로 배포해 주세요.');
     const ids = new Set(pending.map(l => l.log_id));
     S.logs.forEach(l => { if (ids.has(l.log_id)) l._s = true; });
     const cards = g.cards ? {lessons: g.lessons, cards: g.cards} : {lessons: S.content.lessons, cards: S.content.cards};
@@ -517,11 +519,15 @@ function orderCards(list) {
 }
 function startReview(id, learn) {
   const L = M.by[id], first = !derive().sched[id].sessions;
+  if(currentLesson(id)){go('session');return true}
+  const parked=S.paused.findIndex(s=>s.kind==='review'&&s.lesson===id);
+  if(parked>=0)return resumePaused(parked);
+  if(!pauseCurrent())return false;
   S.session = {kind: 'review', lesson: id, stage: 'ox', queue: orderCards(L.ox), i: 0, shown: false, pick: null, t0: Date.now(), startTs: Date.now(), blankT0: null,
     stats: {ox: [0, 0], short: [0, 0]}, wrongIds: [], hist: [], checks: {}, first: {}};
   if (learn || first) { S.session.stage = 'learn'; S.session.learnT0 = Date.now(); }
   else if (!S.session.queue.length) nextStage();
-  S.blankText = ''; save(); go('session');
+  S.blankText = ''; save(); go('session'); return true;
 }
 // 학습 단계 끝 → 인출 시작
 function learnDone() {
@@ -541,12 +547,12 @@ function enVoice() {
 if (window.speechSynthesis) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); }
 function say(t) {
   // 아이폰: 음성 목록이 늦게 오거나 비어 있을 때가 있어서, 목소리를 못 골라도 en-US로 그냥 읽게 한다
-  if (!window.speechSynthesis) { toast('이 기기·브라우저는 발음 기능이 없어'); return; }
+  if (!window.speechSynthesis) { toast('이 기기·브라우저는 발음 기능이 없어요'); return; }
   const text = String(t).replace(/\b[AB]\b/g, '').replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim();
   if (!text) return;
   const u = new SpeechSynthesisUtterance(text), v = enVoice();
   u.lang = v ? v.lang : 'en-US'; if (v) u.voice = v; u.rate = .85;
-  u.onerror = e => { if (e.error !== 'interrupted' && e.error !== 'canceled') toast('발음 실패: ' + e.error + ' (아이폰은 무음 스위치를 꺼 봐)'); };
+  u.onerror = e => { if (e.error !== 'interrupted' && e.error !== 'canceled') toast('발음 실패: ' + e.error + ' (아이폰은 무음 스위치를 꺼 보세요)'); };
   const ss = speechSynthesis;
   // 아이폰은 cancel() 바로 뒤의 speak()를 같이 지워버릴 때가 있어서, 말하는 중일 때만 끊는다
   if (ss.speaking || ss.pending) ss.cancel();
@@ -573,7 +579,8 @@ function zoomImg(src){
 function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 function startPractice(ids, title) {
   const d = derive(); ids = ids.filter(id => !d.susp.has(id));
-  if (!ids.length) { toast('연습할 카드가 없어'); return; }
+  if (!ids.length) { toast('연습할 카드가 없어요'); return; }
+  if(!pauseCurrent())return false;
   S.session = {kind: 'practice', title, queue: shuffle(ids), orig: ids, i: 0, shown: false, pick: null, t0: Date.now(), startTs: Date.now(), stats: {ox: [0, 0], short: [0, 0]}, wrongIds: [], hist: []};
   S.prac = null; save(); go('session');
 }
@@ -587,7 +594,8 @@ function wrongDeck() {
   return out;
 }
 function startProblems(ids, title) {
-  if (!ids.length) { toast('풀 문제가 없어'); return; }
+  if (!ids.length) { toast('풀 문제가 없어요'); return; }
+  if(!pauseCurrent())return false;
   S.session = {kind: 'problem', title, queue: ids, i: 0, shown: false, t0: Date.now(), hist: [], stats: {ok: 0, bad: 0}};
   save(); go('session');
 }
@@ -596,7 +604,7 @@ function undo() {
   const s = S.session; if (!s || !s.hist.length) return;
   const prev = JSON.parse(s.hist.pop()), lastLog = s.lastLog;
   if (lastLog) addLog({type: 'undo', ref_log_id: lastLog, lesson_id: s.lesson || ''});
-  prev.hist = s.hist; S.session = prev; save(); render(); toast('되돌렸어');
+  prev.hist = s.hist; S.session = prev; save(); render(); toast('되돌렸어요');
 }
 // 그림·도표가 있어야 풀 수 있는 문제: 시트 표시(needs_original) 또는 문제 문장으로 판단
 function needFig(c) { return c.needs_original === 'TRUE' || /the (above|following) (graph|chart|table)|다음 도표|아래 도표|그림과 같이|다음 그림|아래 그림|<그림>|<표>|다음 표/i.test(String(c.question || '')); }
@@ -662,7 +670,7 @@ function endSession() { S.session = null; save(); go('home'); }
 function flagSave(id) {
   const v = (document.getElementById('flagNote') || {}).value || '';
   addLog({type: 'flag', card_id: id, lesson_id: (M.card(id) || {}).lesson_id || '', note: v.trim()});
-  S.flagFor = null; render(); toast('표시했어 · 점검 탭에서 모아 볼 수 있어');
+  S.flagFor = null; render(); toast('표시했어요. 점검 탭에서 모아 볼 수 있어요.');
 }
 function suspendCard(id) {
   const s = S.session;
@@ -674,7 +682,7 @@ function suspendCard(id) {
     if (s.i >= s.queue.length) { if (s.kind === 'review') nextStage(); else { s.stage = 'done'; sync(); } }
     s.shown = false; s.t0 = Date.now(); save();
   }
-  render(); toast('이 카드는 이제 안 나와 · 점검 탭에서 복구 가능');
+  render(); toast('카드를 제외했어요. 점검 탭에서 복구할 수 있어요.');
 }
 function setMode(m) {
   addLog({type: 'mode', result: m, note: today()});
@@ -706,9 +714,9 @@ const BOOKN = {EGRM: '스타트 문법', EVOC: 'V단어', ERD: '독해(ALL IN ON
 const bookOf = id => (M.by[id].info.book || String(id).split('-')[0]);
 
 function cardTools(c) {
-  if (S.flagFor === c.id) return `<div style="margin-top:10px"><input type="text" id="flagNote" placeholder="뭐가 이상해? (짧게)" onkeydown="if(event.key==='Enter')flagSave('${J(c.id)}')"><div class="tool"><button class="b s" onclick="S.flagFor=null;render()">취소</button><button class="b s p" onclick="flagSave('${J(c.id)}')">표시 저장</button></div></div>`;
+  if (S.flagFor === c.id) return `<div style="margin-top:10px"><input type="text" id="flagNote" placeholder="어떤 점이 이상한가요? (짧게)" onkeydown="if(event.key==='Enter')flagSave('${J(c.id)}')"><div class="tool"><button class="b s" onclick="S.flagFor=null;render()">취소</button><button class="b s p" onclick="flagSave('${J(c.id)}')">표시 저장</button></div></div>`;
   const d = derive();
-  return `<div class="tool"><button class="b s" onclick="undo()" ${S.session.hist.length ? '' : 'disabled'}>되돌리기</button><button class="b s" onclick="S.flagFor='${J(c.id)}';render()">${d.flags.has(c.id) ? '표시됨 ✓' : '이상함 표시'}</button><button class="b s" onclick="suspendCard('${J(c.id)}')">빼기</button></div>`;
+  return `<div class="tool"><button class="b s" onclick="undo()" ${S.session.hist.length ? '' : 'disabled'}>채점 취소</button><button class="b s" onclick="S.flagFor='${J(c.id)}';render()">${d.flags.has(c.id) ? '표시됨 ✓' : '이상함 표시'}</button><button class="b s" onclick="suspendCard('${J(c.id)}')">빼기</button></div>`;
 }
 // 기출 카드: 질문 앞에 지문이 붙어 있으면(빈 줄로 구분) 지문을 작은 글씨 박스로
 function psgSplit(t) { t = String(t || ''); const i = t.lastIndexOf('\n\n'); return i > 0 && /[A-Za-z]{3,}.*[A-Za-z]{3,}/.test(t.slice(0, i)) && t.slice(0, i).length > 150 ? [t.slice(0, i), t.slice(i + 2)] : null; }
@@ -751,26 +759,26 @@ function viewSession() {
   const s = S.session;
   const head=(label,n,total)=>taskHeading(label==='끝'?'4단계 · 회차 끝':label,total?n+'/'+total:'완료');
   if (s.stage === 'done') {
-    if (s.kind === 'practice') return head('끝') + `<div class="bg-light-focus-bg dark:bg-dark-focus-bg border-2 border-brand-primary rounded-card p-card-pad flex flex-col gap-gap-inner"><div style="font-size:20px;font-weight:700">연습 끝</div><div class="sub">${firstSum(s, 'ox')}<br>${firstSum(s, 'short')}</div><div class="tiny" style="margin-top:6px">연습은 복습 일정에 영향을 주지 않아.</div><div class="btns"><button class="b" onclick="startPractice(S.session.orig, S.session.title)">한 번 더</button><button class="b p" onclick="endSession()">홈으로</button></div></div>`;
+    if (s.kind === 'practice') return head('끝') + `<div class="bg-light-focus-bg dark:bg-dark-focus-bg border-2 border-brand-primary rounded-card p-card-pad flex flex-col gap-gap-inner"><div style="font-size:20px;font-weight:700">연습 끝</div><div class="sub">${firstSum(s, 'ox')}<br>${firstSum(s, 'short')}</div><div class="tiny" style="margin-top:6px">연습은 복습 일정에 영향을 주지 않아요.</div><div class="btns"><button class="b" onclick="startPractice(S.session.orig, S.session.title)">한 번 더</button><button class="b p" onclick="endSession()">홈으로</button></div></div>`;
     if (s.kind === 'problem') return head('끝') + `<div class="bg-light-focus-bg dark:bg-dark-focus-bg border-2 border-brand-primary rounded-card p-card-pad flex flex-col gap-gap-inner"><div style="font-size:20px;font-weight:700">문제 끝</div><div class="sub">맞음 ${s.stats.ok} · 틀림 ${s.stats.bad}${s.skipped ? ` · 자료 없어 건너뜀 ${s.skipped} (채점 제외)` : ''}</div><div class="btns"><button class="b" onclick="undo()" ${s.hist.length ? '' : 'disabled'}>마지막 되돌리기</button><button class="b p" onclick="endSession()">홈으로</button></div></div>`;
     const sc = derive().sched[s.lesson];
     return head('끝') + `<div class="bg-light-focus-bg dark:bg-dark-focus-bg border-2 border-brand-primary rounded-card p-card-pad flex flex-col gap-gap-inner"><div style="font-size:20px;font-weight:700">회차 끝</div>
-      <div class="sub">${s.rate == null ? '채점할 문항이 없어 미측정 (복습 단계는 그대로)' : `${s.rateKind === 'first' ? '첫 시도 정답률' : s.hinted ? '백지(힌트)' : '백지'} ${Math.round((s.hinted ? s.rawRate : s.rate) * 100)}%`} · ${levelOf(s.lesson)}</div><div class="sub" style="margin-top:4px">${firstSum(s, 'ox')}<br>${firstSum(s, 'short')}</div>
+      <div class="sub">${s.rate == null ? '채점할 문항이 없어 현재 단계를 유지해요' : `${s.rateKind === 'first' ? '첫 시도 정답률' : s.hinted ? '백지(힌트)' : '백지'} ${Math.round((s.hinted ? s.rawRate : s.rate) * 100)}%`} · ${levelOf(s.lesson)}</div><div class="sub" style="margin-top:4px">${firstSum(s, 'ox')}<br>${firstSum(s, 'short')}</div>
       <div style="margin-top:8px">다음 복습: <b>${sc.next ? sc.next : '-'}</b>${sc.next ? ` (${diffDays(today(), sc.next)}일 뒤)` : ''}</div>
-      ${s.hinted ? `<div class="tiny" style="margin-top:6px">키워드 힌트를 봐서 이번엔 단계 유지. 다음엔 힌트 없이.</div>` : ''}
+      ${s.hinted ? `<div class="tiny" style="margin-top:6px">힌트를 사용해서 이번에는 단계를 유지해요.</div>` : ''}
       ${viewPointStat(s.pointStat)}
-      ${s.wrongIds.length ? `<div class="tiny" style="margin-top:6px">이번에 틀렸던 카드 ${s.wrongIds.length}개는 다음 회차 앞쪽에 나와.</div>` : ''}
+      ${s.wrongIds.length ? `<div class="tiny" style="margin-top:6px">이번에 틀렸던 카드 ${s.wrongIds.length}개는 다음 회차 앞쪽에 나와요.</div>` : ''}
       <div class="btns"><button class="b" onclick="undo()" ${s.hist.length ? '' : 'disabled'}>결과 되돌리기</button><button class="b p" onclick="endSession()">홈으로</button></div>${s.follow&&(s.follow.length||plan().probRetry.length)?btn('다음 복습','continueReview()'):''}</div>`;
   }
   if (s.kind === 'review' && s.stage === 'learn') return viewLearn(s);
   if (s.kind==='review'&&s.stage==='blank')return viewBlank(s);
 
-  const c = curCard(); if (!c) { S.session = null; S.view = 'home'; save(); return viewHome(); }
+  const c = curCard(); if (!c) { return '<div class="box">이 카드를 찾을 수 없어요. 홈으로 돌아가 동기화한 후 다시 열어 주세요.</div>'; }
   const isOx = s.kind !== 'problem' && c.kind === 'ox';
   const stageLabel = s.kind === 'problem' ? '5단계 · 실전 문제' : s.kind === 'practice' ? (isOx ? '연습 · OX' : '연습 · 단답') : isOx ? '1단계 · OX 판단' : '2단계 · 단답 인출';
   const retry = s.kind !== 'problem' && s.wrongIds.includes(c.id) ? '<span class="tag">다시</span>' : '';
   let h = head(stageLabel, s.i + 1, s.queue.length) + `<div class="bg-light-surface-card dark:bg-dark-surface-card rounded-card p-card-pad flex flex-col gap-gap-inner exercise"><div class="tiny">${retry}${c.type ? `<span class="tag">${esc(c.type)}</span>` : ''}${c.needs_original === 'TRUE' ? '<span class="tag">원본 보기</span>' : ''}</div>
-    ${(() => { const mq = s.kind === 'problem' && mcOf(c); const qq = mq ? mq.q : c.question; const sp = (isEnCard(c) || mq) && psgSplit(qq); return sp ? psgHtml(sp[0]) + `<div class="q" style="margin-top:6px">${esc(sp[1])}${isEnCard(c) ? enBtn(sp[0], 3) : ''}</div>` : `<div class="q" style="margin-top:6px">${esc(qq)}${isEnCard(c) ? enBtn(qq, 'q') : ''}</div>`; })()}${s.kind === 'problem' ? imgTag(c.id) : ''}`;
+    ${(() => { const mq = s.kind === 'problem' && mcOf(c); const qq = mq ? mq.q : questionText(c); const sp = (isEnCard(c) || mq) && psgSplit(qq); return sp ? psgHtml(sp[0]) + `<div class="q" style="margin-top:6px">${esc(sp[1])}${isEnCard(c) ? enBtn(sp[0], 3) : ''}</div>` : `<div class="q" style="margin-top:6px">${esc(qq)}${isEnCard(c) ? enBtn(qq, 'q') : ''}</div>`; })()}${s.kind === 'problem' ? imgTag(c.id) : ''}`;
   const learnerNote=cleanNote(c);
   const ans = (body) => `<div class="a">${body}${isEnCard(c) ? enBtn(c.answer, 3) : ''}</div>${learnerNote ? `<div class="note">※ ${esc(learnerNote)}${isEnCard(c) ? enBtn(learnerNote, 3) : ''}</div>` : ''}<div class="tiny" style="margin-top:6px">${esc(studySource(c))}</div>`;
   if (isOx) {
@@ -778,21 +786,21 @@ function viewSession() {
     h+=choices(s,c.answer);
     if (s.pick!=null) {
       const good = s.pick === right;
-      h += ans(`<b class="${good ? 'okc' : 'warn'}">${good ? '맞았어' : '틀렸어'}</b> · 정답 ${esc(right)}<br>${esc(c.answer.replace(/^[OX]\s*[.:·,)]?\s*/i, ''))}`) +
+      h += ans(`<b class="${good ? 'okc' : 'warn'}">${good ? '맞았어요' : '틀렸어요'}</b> · 정답 ${esc(right)}<br>${esc(c.answer.replace(/^[OX]\s*[.:·,)]?\s*/i, ''))}`) +
         `<div class="btns"><button class="b p" style="flex:1" onclick="rate('${good ? 'correct' : 'wrong'}')">다음<span class="kbd">Enter</span></button></div>`;
     }
   } else if (s.kind !== 'problem') {
     if (!s.shown) h += `<div class="btns"><button class="b p" style="flex:1" onclick="S.session.shown=true;save();render()">정답 보기<span class="kbd">Space</span></button></div>`;
     else h += ans(hl(c.answer,c.keywords)+shortCheck(c)) + `<div class="btns g3"><button class="b ok" onclick="rate('correct')">맞음<span class="kbd">1</span></button><button class="b mid" onclick="rate('hard')">애매<span class="kbd">2</span></button><button class="b bad" onclick="rate('wrong')">틀림<span class="kbd">3</span></button></div>`;
   } else if (needFig(c) && !IMG.idx[c.id] && !(s.orig_ok || {})[c.id] && !s.shown && s.pick == null) {
-    h += `<div class="note" style="margin-top:10px">이 문제는 그림·도표가 있어야 풀 수 있는데 이 기기에 그 자료가 없어. 원본(교재·시험지)을 보고 풀거나, 건너뛰면 채점·점수에서 빠져.</div><div class="btns"><button class="b" onclick="skipNotice()">건너뛰기 (채점 안 함)</button><button class="b p" onclick="S.session.orig_ok=S.session.orig_ok||{};S.session.orig_ok[curCard().id]=1;save();render()">원본 보고 풀게</button></div>`;
+    h += `<div class="note" style="margin-top:10px">이 문제는 그림·도표가 있어야 풀 수 있는데 이 기기에 자료가 없어요. 원본(교재·시험지)을 보고 풀거나, 건너뛰면 채점에서 제외돼요.</div><div class="btns"><button class="b" onclick="skipNotice()">건너뛰기 (채점 안 함)</button><button class="b p" onclick="S.session.orig_ok=S.session.orig_ok||{};S.session.orig_ok[curCard().id]=1;save();render()">원본 보고 풀기</button></div>`;
   } else if (mcOf(c)) {
     h += mcView(c, s);
   } else {
     const multi = /[,，]|\(1\)|①.*②/.test(String(c.answer || '').split('\n')[0]);
-    if (!s.shown) h += `${multi ? '<div class="note" style="margin-top:8px">답이 여러 개인 문제야. 직접 채점하고, 전부 맞아야 \'맞음\'으로 눌러.</div>' : ''}<div class="tiny" style="margin-top:8px">${/첫 수는\?\s*$/.test(c.question) ? '어떻게 시작할지 머릿속으로 정한 다음 확인해.' : IMG.idx[c.id] ? '풀고 나서 정답을 확인해.' : '교재에서 풀고 나서 정답을 확인해. (설정 → 그림 묶음을 넣으면 문제가 여기 떠)'}</div><div class="btns"><button class="b p" style="flex:1" onclick="S.session.shown=true;save();render()">정답 보기<span class="kbd">Space</span></button></div>`;
-    else h += ans(esc(c.answer)) + `<div class="btns"><button class="b ok" style="flex:1" onclick="rate('correct')">맞음<span class="kbd">1</span></button></div>
-      <div class="tiny" style="margin-top:10px">틀렸으면 이유를 골라</div><div class="btns g3"><button class="b bad" onclick="rate('wrong','개념')">개념<span class="kbd">2</span></button><button class="b bad" onclick="rate('wrong','자료해석')">자료 해석<span class="kbd">3</span></button><button class="b bad" onclick="rate('wrong','실수')">실수<span class="kbd">4</span></button></div>`;
+    if (!s.shown) h += `${multi ? '<div class="note" style="margin-top:8px">답이 여러 개인 문제예요. 직접 채점하고 전부 맞았을 때만 \'맞음\'을 눌러 주세요.</div>' : ''}<div class="tiny" style="margin-top:8px">${/첫 수는\?\s*$/.test(c.question) ? '어떻게 시작할지 머릿속으로 정한 다음 확인해 주세요.' : IMG.idx[c.id] ? '풀고 나서 정답을 확인해 주세요.' : '교재에서 풀고 나서 정답을 확인해 주세요. (설정 → 그림 묶음을 넣으면 문제가 여기 떠)'}</div><div class="btns"><button class="b p" style="flex:1" onclick="S.session.shown=true;save();render()">정답 보기<span class="kbd">Space</span></button></div>`;
+    else h += ans(esc(c.answer)) + `<div class="btns"><button class="b ok" style="flex:1" onclick="rate('correct')">맞음<span class="kbd">0</span></button></div>
+      ${causes()}`;
   }
   return h + cardTools(c) + `</div>`;
 }
@@ -801,7 +809,7 @@ const CIR = '①②③④⑤';
 function mcOf(c) {
   const a = String(c.answer || '').trim().split('\n')[0].trim(); let ans = null, num = null;
   if (a && CIR.includes(a.charAt(0))) ans = CIR.indexOf(a.charAt(0)) + 1; else if (/^-?\d+$/.test(a)) num = a; else return null;
-  const lines = String(c.question || '').split('\n'), ch = [];
+  const lines = questionText(c).split('\n'), ch = [];
   while (lines.length && lines[lines.length-1].trim() && CIR.includes(lines[lines.length - 1].trim().charAt(0))) ch.unshift(lines.pop().trim());
   if (ans && ch.length !== 5 && !IMG.idx[c.id]) return null;
   return {q: lines.join('\n').trim(), ch, ans, num, why: String(c.answer).split('\n').slice(1).join('\n').trim(),
@@ -819,11 +827,11 @@ function mcView(c, s) {
   if(!s.conf)return confidence(pk);
   const good = m.ans ? +s.pick === m.ans : String(+s.pick) === String(+m.num), right = m.ans ? CIR[m.ans - 1] : m.num;
   const tag = `|${m.ans ? 'p' + s.pick : 'n' + s.pick}|${s.conf}`;
-  h += `<div class="a"><b class="${good ? 'okc' : 'warn'}">${good ? '맞았어' : '틀렸어'}</b> · 정답 ${esc(right)}${good ? '' : ` · 고른 답 ${esc(pk)}`}${m.why ? `<br>${esc(m.why)}` : ''}${!good && m.ans && m.trap(s.pick) ? `<div class="note">${CIR[s.pick - 1]} 오답 이유: ${esc(m.trap(s.pick))}</div>` : ''}</div><div class="tiny" style="margin-top:6px">${esc(studySource(c))}</div>`;
-  if (good) h += `<div class="btns"><button class="b p" style="flex:1" onclick="rate('${s.conf === '확실' ? 'correct' : 'hard'}','${s.conf === '확실' ? '' : '불확실'}${tag}')">다음<span class="kbd">Enter</span></button></div>${s.conf === '확실' ? '' : '<div class="tiny">확신 없이 맞힌 건 내일 다시 나와.</div>'}`;
+  h += `<div class="a"><b class="${good ? 'okc' : 'warn'}">${good ? '맞았어요' : '틀렸어요'}</b> · 정답 ${esc(right)}${good ? '' : ` · 고른 답 ${esc(pk)}`}${m.why ? `<br>${esc(m.why)}` : ''}${!good && m.ans && m.trap(s.pick) ? `<div class="note">${CIR[s.pick - 1]} 오답 이유: ${esc(m.trap(s.pick))}</div>` : ''}</div><div class="tiny" style="margin-top:6px">${esc(studySource(c))}</div>`;
+  if (good) h += `<div class="btns"><button class="b p" style="flex:1" onclick="rate('${s.conf === '확실' ? 'correct' : 'hard'}','${s.conf === '확실' ? '' : '불확실'}${tag}')">다음<span class="kbd">Enter</span></button></div>${s.conf === '확실' ? '' : '<div class="tiny">확신 없이 맞힌 문제는 내일 다시 나와요.</div>'}`;
   const links = String(c.point_id || '').split(/[ ,|]+/).filter(x => M.by[x] && M.order.includes(x));
-  if (links.length && (!good || s.conf !== '확실')) h += `<div class="tiny" style="margin-top:8px">돌아갈 단원: ${links.map(x => `<button class="b s" onclick="S.backTo=[...new Set([...(S.backTo||[]),'${J(x)}'])];save();this.disabled=true;this.textContent='담음 ✓'">${T(x)} 담기</button>`).join(' ')}</div>`;
-  if (good) {} else h += `<div class="tiny" style="margin-top:10px">왜 틀렸어?</div><div class="btns cz" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${(((M.by[c.lesson_id] || {}).info || {}).subject === '수학' ? ['개념', '계산', '발상', '시간', '실수'] : ['개념', '독해', '함정', '시간', '실수']).map((x, i) => `<button class="b bad" onclick="rate('wrong','${x}${tag}')">${x}<span class="kbd">${i + 1}</span></button>`).join('')}</div>`;
+  if (links.length && (!good || s.conf !== '확실')) h += `<div class="tiny" style="margin-top:8px">돌아갈 단원: ${links.map(x => `<button class="b s" onclick="setReturnUnit('${J(x)}',true);this.disabled=true;this.textContent='담았어요 ✓'">${T(x)} 담기</button>`).join(' ')}</div>`;
+  if(!good)h+=causes(tag);
   return h;
 }
 function viewStats() {
@@ -844,10 +852,10 @@ function viewStats() {
   const bl = d.V.filter(l => l.type === 'session' && dstr(l.ts) >= since);
   h=statsPanel(prog,settled,days,minBy,acc,bl)+'<details class="details-more"><summary>상세 통계 · 시작한 단원 '+started+'개</summary>';
   // 앞으로 14일 복습량
-  const sim=simulateAll(14), f=sim.days.map(day=>day.day), vals=sim.days.map(day=>day.min);
+  const sim=simulateAll(14), f=sim.days.map(day=>day.day), vals=sim.days.map(day=>mins(day.remaining*60));
   const mx2 = Math.max(budget, ...vals);
   h += `<h2>앞으로 14일 예상 (분)</h2><div class="box"><div class="chart over">${vals.map(v => `<div class="${v > budget ? 'hi' : ''}" style="height:${v / mx2 * 100}%"></div>`).join('')}</div><div class="lbls">${f.map((k, i) => `<span>${i % 2 ? '' : md(k)}<br>${Math.round(vals[i])}</span>`).join('')}</div>
-    <div class="tiny" style="margin-top:6px">전체 목표와 자유 진도 · 일일 상한과 복습 포함 · 빨간 막대는 예산 ${budget}분 초과</div></div>`;
+    <div class="tiny" style="margin-top:6px">오늘 남은 시간 ${vals[0]}분 · 완료한 회차 제외 · 전체 목표와 자유 진도 · 일일 상한과 복습 포함 · 빨간 막대는 예산 ${budget}분 초과</div></div>`;
   // 오답 원인
   const causes = {}; d.V.filter(l => l.type === 'attempt' && l.stage === 'problem' && l.result === 'wrong').forEach(l => { const k = String(l.cause || '기타').split('|')[0] || '기타'; causes[k] = (causes[k] || 0) + 1; });
   { const since60 = addDays(t, -59), seen = new Set(), by = {};
@@ -862,11 +870,11 @@ function viewStats() {
 }
 function viewFix() {
   const d = derive();
-  const line = (id, extra) => { const c = M.card(id); return `<div class="it"><div class="tiny">${esc(id)}</div><div>${esc(c ? (c.question || c.answer) : '(지금 카드 목록에 없음)')}</div>${extra || ''}</div>`; };
+  const line = (id, extra) => { const c = M.card(id); return `<div class="it"><div class="tiny">${esc(id)}</div><div>${esc(c ? (questionText(c) || c.answer) : '(지금 카드 목록에 없음)')}</div>${extra || ''}</div>`; };
   let h = `<h2>이상함 표시 ${d.flags.size}개</h2><div class="box list">`;
   if (!d.flags.size) h += '<div class="sub">없음</div>';
   d.flags.forEach((v, id) => { h += line(id, `${v.note ? `<div class="note">${esc(v.note)}</div>` : ''}<div class="tool"><button class="b s" onclick="addLog({type:'unflag',card_id:'${J(id)}'});render()">처리됨</button></div>`); });
-  h += `</div>${d.flags.size || d.weak.length ? `<div class="btns"><button class="b" onclick="copyFix()">고칠 목록 복사</button></div><div class="tiny" style="margin-top:6px">복사해서 Claude한테 붙여넣으면 카드를 고쳐줘.</div>` : ''}`;
+  h += `</div>${d.flags.size || d.weak.length ? `<div class="btns"><button class="b" onclick="copyFix()">고칠 목록 복사</button></div><div class="tiny" style="margin-top:6px">수정이 필요한 카드를 한 번에 복사할 수 있어요.</div>` : ''}`;
   h += `<h2>약점 카드 ${d.weak.length}개</h2><div class="box list"><div class="tiny">서로 다른 날 ${num('leech_threshold', 4)}번 이상 틀린 카드. 외우는 방식보다 카드 자체를 바꿔야 할 때가 많아.</div>`;
   d.weak.forEach(id => { h += line(id); });
   h += `</div><h2>뺀 카드 ${d.susp.size}개</h2><div class="box list">`;
@@ -878,7 +886,7 @@ function copyFix() {
   const d = derive(); let t = '# Atlas 고칠 카드\n\n## 이상함 표시\n';
   d.flags.forEach((v, id) => { const c = M.card(id); t += `- ${id} | Q: ${c ? c.question : ''} | A: ${c ? c.answer : ''} | 메모: ${v.note || '-'}\n`; });
   t += '\n## 약점 카드\n'; d.weak.forEach(id => { const c = M.card(id); t += `- ${id} | Q: ${c ? c.question : ''} | A: ${c ? c.answer : ''}\n`; });
-  navigator.clipboard.writeText(t).then(() => toast('복사했어'), () => { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('복사했어'); });
+  navigator.clipboard.writeText(t).then(() => toast('복사했어요'), () => { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('복사했어요'); });
 }
 
 async function saveCfg() {
@@ -886,7 +894,7 @@ async function saveCfg() {
   lsSet('atlas_key', document.getElementById('kIn').value.trim());
   lsSet('atlas_url', document.getElementById('uIn').value.trim() || DEFAULT_URL);
   await sync(true);
-  if (S.content && !S.syncMsg) { S.guest=false; toast('받아왔어'); go('home'); }
+  if (S.content && !S.syncMsg) { S.guest=false; toast('받아왔어요'); go('home'); }
 }
 function backup() {
   const blob = new Blob([JSON.stringify({exported: new Date().toISOString(), device: cfg.device, logs: S.logs}, null, 1)], {type: 'application/json'});
@@ -955,7 +963,7 @@ async function importPick(files) {
     try {
       let data = JSON.parse(await f.text());
       if (data.schema === 'atlas-k1') { const k = k1ToV3(data); all.warns.push(...k.warn.map(x => `${f.name} 변환: ${x}`)); all.errors.push(...k.err.map(x => `${f.name} 변환: ${x}`)); data = k.out; }
-      if (data.pack && data.items) { all.errors.push(`${f.name}: 그림 목록 파일이야. 이미지가 든 zip을 통째로 골라`); continue; }
+      if (data.pack && data.items) { all.errors.push(`${f.name}: 그림 목록 파일이에요. 이미지가 든 zip을 통째로 선택해 주세요`); continue; }
       if (data.kind === 'lecture_supplement') { const r = supplementRows(data, f.name); all.cards.push(...r.C); all.errors.push(...r.err); all.warns.push(...r.warn); all.flags = (all.flags || []).concat(r.flags); continue; }
       if (data.patch && !data.lessons) { const r = patchRows(data, f.name); all.cards.push(...r.C); all.errors.push(...r.err); all.warns.push(...r.warn); continue; }
       const r = convertLessons(data, f.name, order);
@@ -1023,17 +1031,17 @@ function importView() {
 }
 async function importSend() {
   if (!IMP || IMP.errors.length) return;
-  if (!confirm(`시트에 단원 ${IMP.lessons.length}개, 문항 ${IMP.cards.length}줄을 넣을까?\n새 ${IMP.newC}줄 추가, 기존 ${IMP.diffs.length}줄은 내용이 바뀌어${IMP.retired && IMP.retired.length ? ` (그중 옛 카드 ${IMP.retired.length}장은 숨김)` : ''} (원래 내용은 backup 탭에 남음).`)) return;
-  if (!cfg.key || !navigator.onLine) { toast('온라인 상태에서 키가 있어야 해'); return; }
+  if (!confirm(`시트에 단원 ${IMP.lessons.length}개, 문항 ${IMP.cards.length}줄을 넣을까요?\n새 ${IMP.newC}줄 추가, 기존 ${IMP.diffs.length}줄은 내용이 바뀌어요${IMP.retired && IMP.retired.length ? ` (그중 옛 카드 ${IMP.retired.length}장은 숨김)` : ''} (원래 내용은 backup 탭에 남음).`)) return;
+  if (!cfg.key || !navigator.onLine) { toast('온라인 상태에서 비밀 키를 입력해 주세요.'); return; }
   toast('넣는 중…');
   try {
     const r = await fetch(cfg.url, {method: 'POST', body: JSON.stringify({key: cfg.key, action: 'import', lessons: IMP.lessons, cards: IMP.cards})}).then(r => r.json());
     if (!r.ok) throw new Error(r.error || '실패');
-    if (!r.cards) throw new Error('Code.gs가 예전 버전이야. 새 Code.gs로 배포해줘');
+    if (!r.cards) throw new Error('Code.gs가 예전 버전이에요. 새 Code.gs로 배포해 주세요.');
     (IMP.flags || []).forEach(f => addLog({type: 'flag', card_id: f.id, lesson_id: f.lesson, note: f.note}));
     const nf = (IMP.flags || []).length;
     IMP = null; await sync(true);
-    toast(`넣었어 · 문항 추가 ${r.cards.added} · 고침 ${r.cards.updated}${nf ? ` · 점검할 것 ${nf}개 표시` : ''}`);
+    toast(`넣었어요 · 문항 추가 ${r.cards.added} · 고침 ${r.cards.updated}${nf ? ` · 점검할 것 ${nf}개 표시` : ''}`);
   } catch (e) { toast('실패: ' + e.message); }
 }
 
@@ -1139,7 +1147,7 @@ function noteHtml(n) {
 function viewLearn(s) {
   const L = M.by[s.lesson], steps = learnSteps(s.lesson), n = steps.length, i = s.lp || 0, rg = lessonRange(s.lesson);
   let h='';
-  if (i >= n) return h + `<div class="box lb"><div class="lt">학습 끝</div><p>이제 안 보고 떠올리기야. OX → 단답${L.prompt ? ' → 백지' : ''} 순서로 가.</p>
+  if (i >= n) return h + `<div class="box lb"><div class="lt">학습 끝</div><p>이제 보지 않고 떠올려 보세요. OX → 단답${L.prompt ? ' → 백지' : ''} 순서로 진행해요.</p>
     <div class="tiny">${rg.map(esc).join(' · ')}${L.info.lec ? ' · ' + esc(L.info.lec) : ''}</div></div>
     ${bottom('lgo(-1)','learnDone()','인출 시작',!n)}`;
   const st = steps[i], p = st.p;
@@ -1160,14 +1168,14 @@ function viewLearn(s) {
   } else {
     h += `<div class="lt">${esc(title)}</div>`;
     if (st.ox && !s.lpick) {
-      h += `<div class="pre"><div class="tiny">먼저 맞혀봐 (틀려도 괜찮아, 기록 안 돼)</div>${(() => { const sp = psgSplit(st.ox.question); return sp ? psgHtml(sp[0]) + `<div class="q">${esc(sp[1])}</div>` : `<div class="q">${hl(st.ox.question, '')}</div>`; })()}
+      h += `<div class="pre"><div class="tiny">먼저 맞혀 보세요 (틀려도 괜찮아, 기록되지 않아요)</div>${(() => { const sp = psgSplit(st.ox.question); return sp ? psgHtml(sp[0]) + `<div class="q">${esc(sp[1])}</div>` : `<div class="q">${hl(st.ox.question, '')}</div>`; })()}
         <div class="ox"><button class="b" onclick="lpick('O')">O</button><button class="b" onclick="lpick('X')">X</button></div>
-        <div style="text-align:center;margin-top:10px"><button class="b s" style="border:0;background:none;color:var(--sub)" onclick="lpick('-')">모르겠어, 설명 볼게</button></div></div>`;
+        <div style="text-align:center;margin-top:10px"><button class="b s" style="border:0;background:none;color:var(--sub)" onclick="lpick('-')">설명 보기</button></div></div>`;
     } else {
       if (st.ox && s.lpick && s.lpick !== '-') h+=preFeedback(st,s.lpick);
       if (p.fig) h += `<img class="fig" src="${esc(p.fig)}" alt="" onclick="zoomImg(this.src)">`;
       else h += figHtml(p.id);
-      h += shortOnly ? `<div class="tiny">이 포인트는 아직 설명이 없어. 교재 ${esc(studySource(p))}을 보고 넘어가.</div>` : `<div class="lbody">${bodyHtml(st)}</div>`;
+      h += shortOnly ? `<div class="tiny">이 포인트는 아직 설명이 없어요. 교재 ${esc(studySource(p))}을 참고하세요.</div>` : `<div class="lbody">${bodyHtml(st)}</div>`;
       h += `<div class="lsrc">${p.lec ? `<span class="lec">▶ ${esc(p.lec)}</span>` : ''}<span>${esc(studySource(p))}</span></div>`;
     }
   }
@@ -1177,26 +1185,27 @@ function viewLearn(s) {
 
 /* ---------- 초기화 ---------- */
 function resetLesson(id) {
-  if (!confirm(`「${M.by[id].info.title}」의 회차·문제 기록을 처음 상태로 돌릴까?\n시트 기록은 남고, 설정 탭에서 취소할 수 있어.`)) return;
+  if (!confirm(`「${M.by[id].info.title}」의 회차·문제 기록을 처음 상태로 돌릴까요?\n시트 기록은 남고, 설정 탭에서 취소할 수 있어요.`)) return;
   addLog({type: 'reset', lesson_id: id});
   if (S.session && S.session.lesson === id) S.session = null;
-  save(); render(); toast('초기화했어');
+  S.paused=S.paused.filter(s=>s.lesson!==id);
+  save(); render(); toast('초기화했어요');
 }
 function resetAll() {
-  if (!confirm('모든 단원의 회차·문제 기록을 처음 상태로 돌릴까?\n시트 기록은 남고, 설정 탭에서 취소할 수 있어.')) return;
+  if (!confirm('모든 단원의 회차·문제 기록을 처음 상태로 돌릴까요?\n시트 기록은 남고, 설정 탭에서 취소할 수 있어요.')) return;
   addLog({type: 'reset', lesson_id: '*'});
-  S.session = null; save(); render(); toast('전체 초기화했어');
+  S.paused=[];  S.session = null; save(); render(); toast('전체 초기화했어요');
 }
 function resetList() {
   const undone = new Set(S.logs.filter(l => l.type === 'undo').map(l => l.ref_log_id));
   const list = S.logs.filter(l => l.type === 'reset' && !undone.has(l.log_id)).sort((a, b) => a.ts < b.ts ? 1 : -1).slice(0, 5);
   if (!list.length) return '';
-  return `<div class="list" style="margin-top:10px">` + list.map(l => `<div class="it row"><span class="grow tiny">${new Date(l.ts).toLocaleString('ko-KR', {timeZone: TZ, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'})} · ${l.lesson_id === '*' ? '전체' : T(l.lesson_id)}</span><button class="b s" onclick="addLog({type:'undo',ref_log_id:'${J(l.log_id)}',lesson_id:'${J(l.lesson_id)}'});render();toast('초기화를 취소했어')">취소</button></div>`).join('') + '</div>';
+  return `<div class="list" style="margin-top:10px">` + list.map(l => `<div class="it row"><span class="grow tiny">${new Date(l.ts).toLocaleString('ko-KR', {timeZone: TZ, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'})} · ${l.lesson_id === '*' ? '전체' : T(l.lesson_id)}</span><button class="b s" onclick="addLog({type:'undo',ref_log_id:'${J(l.log_id)}',lesson_id:'${J(l.lesson_id)}'});render();toast('초기화를 취소했어요')">취소</button></div>`).join('') + '</div>';
 }
 async function clearDevice() {
   if (S.logs.some(l => !l._s)) await sync(true);
   const pending = S.logs.filter(l => !l._s).length;
-  if (!confirm(pending ? `시트에 아직 안 올라간 기록 ${pending}개가 있어. 비우면 이건 사라져. 그래도 비울까?` : '이 기기 저장분을 지우고 시트에서 다시 받아올까?')) return;
+  if (!confirm(pending ? `시트에 아직 안 올라간 기록 ${pending}개가 있어요. 기기를 비우면 이 기록은 사라져요. 계속할까요?` : '이 기기 저장분을 지우고 시트에서 다시 받아올까요?')) return;
   S.logs = []; S.session = null; S.lastSync = null; S.content = null; S.meta = {}; D = null; M = null;
   // Do not use save() here. Its normal cross-tab merge would restore the old log.
   clearTimeout(syncTimer);
@@ -1204,13 +1213,14 @@ async function clearDevice() {
   try { localStorage.removeItem('atlas_kv_logs'); } catch {}
   await store.set('logs', []); await store.set('session', null); await store.set('lastSync', null);
   S.blankText=''; S.backTo=[]; S.guest=false;
+  S.paused=[];await store.set('paused',[]);await store.set('backTo',[]);
   await sync(true);
-  toast(S.content ? '다시 받아왔어' : '비웠어 · 키를 넣고 받아와'); go(S.content ? 'home' : 'set');
+  toast(S.content ? '다시 받아왔어요' : '비웠어요. 키를 입력해 다시 받아오세요.'); go(S.content ? 'home' : 'set');
 }
 
 /* ---------- 단축키 ---------- */
 document.addEventListener('keydown', e => {
-  if (document.querySelector('dialog.zoom[open]'))return;
+  if (document.querySelector('dialog[open]'))return;
   if (S.view !== 'session' || !S.session || (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') || e.target.tagName === 'TEXTAREA' || e.metaKey || e.ctrlKey) return;
   if(e.target.closest('button,summary')&&['Enter',' '].includes(e.key))return;
   const s = S.session, k = e.key.toLowerCase();
@@ -1219,6 +1229,11 @@ document.addEventListener('keydown', e => {
   if (s.stage === 'learn') { if (k === 'enter' || k === 'arrowright') { (s.lp || 0) >= learnSteps(s.lesson).length ? learnDone() : lgo(1); } else if (k === 'arrowleft') lgo(-1); else if ((k === 'o' || k === 'x') && !s.lpick) lpick(k.toUpperCase()); return; }
   if (s.stage === 'blank') { if (k === ' ' && !s.blankShow) click('체크리스트'); else if (k === 'enter' && s.blankShow) click('채점 끝'); return; }
   const cc = curCard();
+  if(s.kind==='problem'&&document.querySelector('main [data-cause]')){
+    if(k==='0')click('맞음');
+    if(/^[1-8]$/.test(k)){e.preventDefault();document.querySelector('main [data-cause="'+k+'"]')?.click()}
+    return;
+  }
   if (s.kind !== 'problem' && cc && cc.kind === 'ox') { if (s.pick == null) { if (k === 'o') click('O'); if (k === 'x') click('X'); } else if (k === 'enter' || k === ' ') click('다음'); return; }
   if (s.kind === 'problem' && cc && mcOf(cc)) {
     const btns = [...document.querySelectorAll('main .mc button, main .g5 button, main .g3 button, main .cz button')];
@@ -1227,7 +1242,7 @@ document.addEventListener('keydown', e => {
   }
   if (!s.shown) { if (k === ' ' || k === 'enter') click('정답 보기'); return; }
   if (s.kind !== 'problem') { if (k === '1') click('맞음'); if (k === '2') click('애매'); if (k === '3') click('틀림'); }
-  else { if (k === '1') click('맞음'); if (k === '2') click('개념'); if (k === '3') click('자료'); if (k === '4') click('실수'); }
+
 });
 
 /* ---------- 지식층(atlas-k1, 수학) → 가져오기 형식 (k2site.py와 같은 규칙) ---------- */
@@ -1256,7 +1271,7 @@ function k1ToV3(K) {
         answer: d.move.trim() + (d.trap ? `\n주의: ${d.trap.trim()}` : '') + (d.solution ? '\n' + d.solution.join('\n') : '') + (d.answer ? `\n답: ${d.answer}` : ''), source: (d.src || '') + (d.made === '보충' ? ' · 보충 문제' : ''), needs_original: false});
     });
     if (!pts.length) err.push(`${lid}: 개념 0개`);
-    return {lesson: lid, title: L.title, points: pts, ox, short: sh, blank: {prompt: `${L.title}: 배운 개념을 정의·공식·주의점까지 백지에 설명해봐.`, checklist: chk}, problems: probs};
+    return {lesson: lid, title: L.title, points: pts, ox, short: sh, blank: {prompt: `${L.title}: 배운 개념을 정의·공식·주의점까지 백지에 설명해 보세요.`, checklist: chk}, problems: probs};
   });
   return {out: {version: 3, subject: K.subject, lessons}, warn, err};
 }
@@ -1307,7 +1322,7 @@ function imgTag(id) { const m = IMG.idx[id]; return m && m.file ? `<img class="f
 function figHtml(pid) {
   const m = IMG.idx[pid + '#fig']; if (!m) return '';
   if (m.file) return `<img class="fig" data-img="${esc(pid + '#fig')}" alt="${esc(m.caption || '')}" onclick="zoomImg(this.src)">${m.caption ? `<div class="tiny" style="margin:-12px 0 14px">${esc(m.caption)}</div>` : ''}`;
-  return m.draw ? `<div class="note" style="margin:0 0 14px">✎ 머릿속으로 그려봐: ${esc(m.draw)}</div>` : '';
+  return m.draw ? `<div class="note" style="margin:0 0 14px">✎ 머릿속으로 그려 보세요. ${esc(m.draw)}</div>` : '';
 }
 async function hydrateImgs() {
   for (const el of document.querySelectorAll('img[data-img]')) {
@@ -1318,10 +1333,10 @@ async function hydrateImgs() {
 async function unzip(file) {
   const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer);
   let e = buf.length - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
-  if (e < 0) throw new Error('zip 파일이 아니야');
+  if (e < 0) throw new Error('zip 파일 형식이 아니에요');
   const n = dv.getUint16(e + 10, true); let p = dv.getUint32(e + 16, true); const out = {};
   for (let i = 0; i < n; i++) {
-    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('zip 목록이 깨졌어');
+    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('zip 목록이 손상됐어요');
     const method = dv.getUint16(p + 10, true), crc = dv.getUint32(p + 16, true), usize = dv.getUint32(p + 24, true), csize = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
     const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nl)); p += 46 + nl + xl + cl;
     if (name.endsWith('/') || /__MACOSX\//.test(name)) continue;
@@ -1339,7 +1354,7 @@ async function inflate(ent) {
 async function imgPick(zips) {
   const R = {packs: [], items: [], errors: [], warns: []};
   if (store.mode !== 'idb') await store.retryIdb();
-  if (!imgStoreOK()) R.errors.push(`이 기기는 지금 IndexedDB 저장이 안 돼서 그림을 못 넣어 (${store.err || '원인 불명'}). 홈 화면 Atlas 앱으로 열었는지, 개인정보 보호 브라우징이 아닌지, 설정 → Safari → '모든 쿠키 차단'이 꺼져 있는지 확인해.`);
+  if (!imgStoreOK()) R.errors.push(`이 기기는 지금 IndexedDB 저장이 안 돼서 그림을 넣을 수 없어요 (${store.err || '원인 불명'}). 홈 화면 Atlas 앱으로 열었는지, 개인정보 보호 브라우징이 아닌지, 설정 → Safari → '모든 쿠키 차단'이 꺼져 있는지 확인해 주세요.`);
   const known = new Set((S.content?.cards || []).map(c => c.id));
   for (const z of zips) {
     try {
@@ -1397,13 +1412,13 @@ async function imgSave() {
       if (n % 50 === 0) await store.set('imgIndex', IMG.idx);
     }
     await store.set('imgIndex', IMG.idx);
-    IMGIMP = null; render(); toast(`새로 ${R.n.add} · 바뀐 것 ${R.n.chg} 넣었어${R.n.same ? ` · 같은 ${R.n.same}개는 건너뜀` : ''}`);
-  } catch (e) { await store.set('imgIndex', IMG.idx); toast(`${n}개까지 넣고 멈췄어: ${e.message}`); render(); }
+    IMGIMP = null; render(); toast(`새로 ${R.n.add} · 바뀐 것 ${R.n.chg} 넣었어요${R.n.same ? ` · 같은 ${R.n.same}개는 건너뜀` : ''}`);
+  } catch (e) { await store.set('imgIndex', IMG.idx); toast(`${n}개까지 넣고 멈췄어요 · ${e.message}`); render(); }
 }
 async function imgClear() {
-  if (!confirm('이 기기에 넣은 그림을 전부 지울까? (카드·기록은 그대로)')) return;
+  if (!confirm('이 기기에 넣은 그림을 전부 지울까요? (카드·기록은 그대로)')) return;
   for (const k of Object.keys(IMG.idx)) { try { await imgPut(k, null); } catch (e) {} }
-  IMG.idx = {}; IMG.urls = {}; await store.set('imgIndex', {}); render(); toast('지웠어');
+  IMG.idx = {}; IMG.urls = {}; await store.set('imgIndex', {}); render(); toast('지웠어요');
 }
 
 /* ---------- 시작 ---------- */
@@ -1413,6 +1428,7 @@ async function imgClear() {
   // 저장소 장애 때 localStorage로 빠졌던 기록이 있으면 같이 합친다
   try { const ls = localStorage.getItem('atlas_kv_logs'); if (ls) S.logs = mergeLogs(S.logs, JSON.parse(ls)); } catch (e) {}
   S.session = await store.get('session') || null;
+  S.paused=await store.get('paused')||[]; S.backTo=await store.get('backTo')||[];
   S.lastSync = await store.get('lastSync') || null;
   S.meta = await store.get('meta') || {};
   try { IMG.idx = await store.get('imgIndex') || {}; } catch (e) {}

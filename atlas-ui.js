@@ -112,7 +112,7 @@ function preFeedback(st,pick){
  const reason=a.replace(/^[OX]\s*[.:·,)]?\s*/i,'');
  const key=normalizedStudyText(reason);
  const seen=!key||normalizedStudyText(st.p.answer).includes(key)||normalizedStudyText(st.p.question)===key;
- return `<div class="fb ${right===pick?'ok':'no'}"><b>${right===pick?'맞았어':'틀렸어'} · 정답 ${esc(right)}</b>${seen?'':`<span>${esc(reason)}</span>`}</div>`;
+ return `<div class="fb ${right===pick?'ok':'no'}"><b>${right===pick?'맞았어요':'틀렸어요'} · 정답 ${esc(right)}</b>${seen?'':`<span>${esc(reason)}</span>`}</div>`;
 }
 function checkLabel(p,c){
  const title=(p?.question||p?.answer||'').trim();
@@ -142,8 +142,9 @@ function viewHome(){
  let h=`<section class="bg-light-surface-card dark:bg-dark-surface-card rounded-card p-card-pad flex flex-col gap-gap-inner"><div class="flex flex-col gap-xs"><span class="font-label text-label-md text-brand-primary dark:text-dark-on-brand-soft">오늘 숙제</span>
  <h1 class="font-headline text-headline-lg text-light-ink-primary dark:text-dark-ink-primary tabular-nums break-keep">${rest?'쉬는 날':'새 단원 '+p.fresh.length+'개 · 남은 시간 약 '+mins(p.sec)+'분'}</h1><p class="font-body text-body-md text-light-ink-muted dark:text-dark-ink-muted tabular-nums break-keep">복습 ${p.review.length}개 · 개념 학습과 문제 풀이 시간 제외</p></div>
  <div class="grid grid-cols-2 gap-sm">${normal?btn('쉬는 날',"setMode('rest')",'inline-flex items-center justify-center min-h-[44px] px-page-x rounded-control bg-light-brand-soft dark:bg-dark-brand-soft text-light-on-brand-soft dark:text-dark-on-brand-soft font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]')+btn('최소량',"setMode('minimum')",'inline-flex items-center justify-center min-h-[44px] px-page-x rounded-control bg-light-surface-bg dark:bg-dark-surface-subtle text-light-ink-primary dark:text-dark-ink-primary font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]'):btn(inactive,"setMode('normal')",'inline-flex items-center justify-center min-h-[44px] px-page-x rounded-control bg-light-brand-soft dark:bg-dark-brand-soft text-light-on-brand-soft dark:text-dark-on-brand-soft font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97] col-span-2')}</div>
- ${mode?`<p class="font-caption text-caption text-light-ink-muted dark:text-dark-ink-muted tabular-nums break-keep">${mode}</p>`:''}${!rest&&p.budgetSec>budget*60?`<p class="warn tiny">하루 예산 ${budget}분 초과 · 밀린 복습부터 시작해요.</p>`:''}${normal&&p.goals.some(G=>G.daysLeft>1&&G.unstarted.length&&(!G.g.start||G.g.start<=p.t))?`<details class="tiny"><summary>오늘 쉬면 달라지는 일정</summary>${p.goals.filter(G=>G.daysLeft>1&&G.unstarted.length&&(!G.g.start||G.g.start<=p.t)).map(G=>`<p>${esc(G.g.name)} · 남은 ${G.unstarted.length}개를 ${G.daysLeft-1}일에 시작하려면 하루 평균 ${(G.unstarted.length/(G.daysLeft-1)).toFixed(2)}개</p>`).join('')}</details>`:''}</section>`;
+ ${mode?`<p class="font-caption text-caption text-light-ink-muted dark:text-dark-ink-muted tabular-nums break-keep">${mode}</p>`:''}${!rest&&p.budgetSec>budget*60?`<p class="warn tiny">하루 예산 ${budget}분 초과 · 밀린 복습부터 시작해요.</p>`:''}${normal&&p.goals.length?restImpact(p):''}</section>`;
  if(!navigator.onLine||S.syncMsg.includes('실패')) h+=offline();
+ h+=parkedList();
  h+=`<section class="flex flex-col gap-gap-card"><div class="flex items-center justify-between px-xs"><h2 class="font-title text-title-md text-light-ink-primary dark:text-dark-ink-primary">오늘 할 일</h2><span class="font-caption text-caption text-light-ink-muted dark:text-dark-ink-muted tabular-nums">${list.filter(x=>x[1]!=='done').length+Number(activeExtra)}개</span></div>
  <div class="grid grid-cols-1 md:grid-cols-2 gap-gap-card items-stretch">${activeExtra?`<article class="bg-light-focus-bg dark:bg-dark-focus-bg border-2 border-brand-primary rounded-card p-card-pad flex flex-col justify-between gap-gap-inner"><h3 class="font-headline text-headline-md text-light-ink-primary dark:text-dark-ink-primary break-keep">${esc(S.session.title)}</h3>${btn('이어하기',"go('session')")}</article>`:''}${list.map(([id,k])=>unitCard(id,k,p.sp)).join('')}${!list.length&&!open?'<p class="box sub">오늘 할 회차가 없어요.</p>':''}</div></section>`;
  if(p.goals.length){
@@ -169,7 +170,7 @@ function unitFilter(){
   }
   group.hidden=!n; total+=n;
   group.querySelector('.ucnt').textContent=n;
-  if(words.length)group.open=true;
+  if(words.length&&!group.hidden){if(!group.hasAttribute('data-searching'))group.dataset.searching=group.open?'1':'0';group.open=true}else if(group.hasAttribute('data-searching')){group.open=group.dataset.searching==='1';delete group.dataset.searching}
  }
  document.getElementById('no-results').hidden=!!total;
  try{localStorage.setItem('atlas_usub',S.usub||'')}catch{}
@@ -188,7 +189,7 @@ function viewAll(){
   for(const id of (only?M.porder:M.order)){const b=bookOf(id);if(!groups.has(b))groups.set(b,[]);groups.get(b).push(id)}
   for(const [b,rows] of groups){
    const sub=M.by[rows[0]].info.subject;
-   h+=`<details class="book-group" open><summary class="w-full bg-light-surface-card dark:bg-dark-surface-card rounded-card px-card-pad py-gap-inner flex items-center justify-between gap-sm text-left transition-transform duration-tap ease-tap active:scale-[0.97] w-full"><span class="flex items-baseline gap-sm min-w-0"><span class="font-title text-title-md text-light-ink-primary dark:text-dark-ink-primary break-keep">${esc(BOOKN[b]||b)}</span><span class="font-caption text-caption text-light-ink-muted dark:text-dark-ink-muted tabular-nums">${esc(sub)} · <span class="ucnt">${rows.length}</span>${only?'회 · 문제만':'단원'}</span></span>${icon('expand_less')}</summary><div class="grid grid-cols-1 md:grid-cols-2 gap-gap-card items-stretch mt-gap-card">`;
+   h+=`<details class="book-group"><summary class="w-full bg-light-surface-card dark:bg-dark-surface-card rounded-card px-card-pad py-gap-inner flex items-center justify-between gap-sm text-left transition-transform duration-tap ease-tap active:scale-[0.97] w-full"><span class="flex items-baseline gap-sm min-w-0"><span class="font-title text-title-md text-light-ink-primary dark:text-dark-ink-primary break-keep">${esc(BOOKN[b]||b)}</span><span class="font-caption text-caption text-light-ink-muted dark:text-dark-ink-muted tabular-nums">${esc(sub)} · <span class="ucnt">${rows.length}</span>${only?'회 · 문제만':'단원'}</span></span>${icon('expand_less')}</summary><div class="grid grid-cols-1 md:grid-cols-2 gap-gap-card items-stretch mt-gap-card">`;
    for(const id of rows){
     const L=M.by[id], k=[id,sub,L.info.title,BOOKN[b]||b,...Object.values(L.points).flatMap(p=>[p.question,p.keywords])].join(' ').toLowerCase();
     const started=currentLesson(id)||d.sched[id]?.sessions||L.problems.some(p=>d.att.has(p.id));
@@ -234,17 +235,17 @@ function reviewList(){
  ${btn(currentLesson(id)?'이어하기':'개념 복습하기',currentLesson(id)?"go('session')":`startReview('${J(id)}',true)`,'inline-flex items-center justify-center w-full min-h-[44px] rounded-control bg-light-brand-soft dark:bg-dark-brand-soft text-light-on-brand-soft dark:text-dark-on-brand-soft font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]')}</article>`}).join('')}
  ${[...problems].map(([id,cs])=>`<article class="bg-light-surface-card dark:bg-dark-surface-card rounded-card p-card-pad flex flex-col justify-between gap-gap-inner"><div class="flex flex-col gap-xs"><div class="flex items-center justify-between gap-sm"><span class="inline-flex items-center px-sm py-xs rounded-chip bg-light-recall dark:bg-dark-recall text-light-on-recall dark:text-dark-on-recall font-caption text-caption">실전 오답 ${cs.length}문제</span><span class="font-mono text-mono-sm text-light-ink-muted dark:text-dark-ink-muted">${esc(id)}</span></div><h3 class="font-title text-title-md text-light-ink-primary dark:text-dark-ink-primary break-keep">${T(id)}</h3><p class="font-caption text-caption text-light-ink-muted dark:text-dark-ink-muted tabular-nums">${cs.slice(0,5).map(c=>esc(c.id.slice(id.length+1))).join(', ')}</p></div>
  ${btn('오답 다시 풀기',`startProblems(plan().probRetry.filter(c=>c.lesson_id==='${J(id)}').map(c=>c.id),'오답 다시 풀기')`,'inline-flex items-center justify-center w-full min-h-[44px] rounded-control bg-light-surface-bg dark:bg-dark-surface-subtle text-light-ink-primary dark:text-dark-ink-primary font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]')}</article>`).join('')}</div></section>
- <details class="details-more"><summary>이상함 표시 · 약점 · 뺀 카드</summary>${viewFix()}</details>`
+ <details open class="details-more"><summary>이상함 표시 · 약점 · 뺀 카드</summary>${viewFix()}</details>`
 }
 function beginReviews(){
  const ids=[...new Set([...plan().review,...wrongDeck().map(id=>M.card(id).lesson_id)])];
  if(!ids.length)return;
- const id=ids.shift(); if(currentLesson(id))go('session');else startReview(id);
+ const id=ids.shift(); if(currentLesson(id))go('session');else if(!startReview(id))return;
  S.session.follow=ids; save()
 }
 function continueReview(){
  const ids=(S.session.follow||[]).filter(id=>M.by[id]);
- if(ids.length){startReview(ids.shift());S.session.follow=ids;save()}
+ if(ids.length){if(!startReview(ids.shift()))return;S.session.follow=ids;save()}
  else startProblems(plan().probRetry.map(c=>c.id),'실전 오답')
 }
 function statsPanel(prog,settled,days,minBy,acc,bl){
@@ -310,8 +311,8 @@ function studyFooter(s){
  const next=actions.find(b=>/^(다음|정답 보기|체크리스트 보기|채점 끝|확인$)/.test(b.textContent.trim()));
  if(next)next.id='primaryStep';
  const caption=next?next.textContent.replace(/(Enter|Space)$/,''):'다음';
- const canUndo=!!s.hist?.length;
- return bottom("undo()",next?"document.getElementById('primaryStep').click()":'',caption,!canUndo)
+ const canUndo=previousCards().length>0;
+ return bottom("showPrevious()",next?"document.getElementById('primaryStep').click()":'',caption,!canUndo)
 }
 function conceptFields(text){
  const fields={};let lines;
@@ -367,9 +368,9 @@ function conceptScreen(s,st,n,i){
  ${action&&detail?`<div role="tablist" class="grid grid-cols-2 gap-xs bg-light-surface-bg dark:bg-dark-surface-subtle p-xs rounded-control" aria-label="개념 세부 보기">${btn('핵심 적용','conceptTab(0)','min-h-[40px] rounded-chip bg-light-brand-soft dark:bg-dark-brand-soft text-light-on-brand-soft dark:text-dark-on-brand-soft font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]','role="tab" id="tab-action" aria-selected="true" aria-controls="panel-action"')}${btn('함정 · 쌤 팁','conceptTab(1)','min-h-[40px] rounded-chip text-light-ink-muted dark:text-dark-ink-muted font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]','role="tab" id="tab-detail" aria-selected="false" aria-controls="panel-detail"')}</div>`:''}
  <div class="flex flex-col animate-panel-in" id="panel-action" role="tabpanel" ${action?'':'hidden'}>${action}</div><div class="flex flex-col animate-panel-in" id="panel-detail" role="tabpanel" ${action?'hidden':''}>${detail}</div></section>`:'';
  const callout=prompt?`<div class="rounded-control bg-light-recall dark:bg-dark-recall text-light-on-recall dark:text-dark-on-recall px-page-x py-gap-card flex items-start gap-sm">${icon('lightbulb')}<p class="font-title text-title-md break-keep min-w-0">${prompt}</p></div>`:'';
- const reveal=hide?`<button id="recall-reveal-btn" aria-expanded="false" class="w-full text-left rounded-control bg-light-focus-bg dark:bg-dark-surface-subtle border border-dashed border-light-active-border dark:border-dark-active-border px-page-x py-gap-card flex items-center justify-between gap-sm transition-transform duration-tap ease-tap active:scale-[0.97]" onclick="openPanel(this,'recall-revealed-box')"><span class="font-body text-body-md text-light-ink-body dark:text-dark-ink-body break-keep">이 개념을 보면 뭐가 떠올라야 해?<span class="font-label text-label-md text-brand-primary dark:text-dark-on-brand-soft">눌러서 확인</span></span>${icon('visibility')}</button>`:'';
+ const reveal=hide?`<button id="recall-reveal-btn" aria-expanded="false" class="w-full text-left rounded-control bg-light-focus-bg dark:bg-dark-surface-subtle border border-dashed border-light-active-border dark:border-dark-active-border px-page-x py-gap-card flex items-center justify-between gap-sm transition-transform duration-tap ease-tap active:scale-[0.97]" onclick="openPanel(this,'recall-revealed-box')"><span class="font-body text-body-md text-light-ink-body dark:text-dark-ink-body break-keep">이 개념에서 무엇이 떠오르나요?<span class="font-label text-label-md text-brand-primary dark:text-dark-on-brand-soft">눌러서 확인</span></span>${icon('visibility')}</button>`:'';
  const titleRow=`<div class="flex items-center justify-between gap-sm"><h1 class="font-headline text-headline-lg text-light-ink-primary dark:text-dark-ink-primary break-keep">${title}</h1>${miss?'<span class="inline-flex items-center px-sm py-xs rounded-full bg-light-error dark:bg-dark-error text-light-on-error dark:text-dark-on-error font-caption text-caption">오답 복습</span>':''}</div>`;
- const flagged=review&&miss?`<div class="rounded-control bg-light-error dark:bg-dark-error text-light-on-error dark:text-dark-on-error px-page-x py-gap-card flex items-start gap-sm"><span class="font-label text-label-md shrink-0">× 틀렸어</span><p class="font-body text-body-md break-keep">${esc(miss.question)}</p></div>`:'';
+ const flagged=review&&miss?`<div class="rounded-control bg-light-error dark:bg-dark-error text-light-on-error dark:text-dark-on-error px-page-x py-gap-card flex items-start gap-sm"><span class="font-label text-label-md shrink-0">× 틀렸어요</span><p class="font-body text-body-md break-keep">${esc(miss.question)}</p></div>`:'';
  const intro=`<article class="bg-light-surface-card dark:bg-dark-surface-card rounded-card p-card-pad flex flex-col gap-gap-inner">${hide?'':titleRow+callout}
  ${p.fig?`<img class="fig" alt="개념 그림" src="${esc(p.fig)}" onclick="zoomImg(this.src)">`:figHtml(p.id)}
  ${core?`<p class="font-body text-body-lg text-light-ink-primary dark:text-dark-ink-primary break-keep whitespace-pre-line">${hl(core,st.kws)}</p>`:''}
@@ -377,7 +378,7 @@ function conceptScreen(s,st,n,i){
  const demo=q?`<section class="bg-light-surface-card dark:bg-dark-surface-card rounded-card p-card-pad flex flex-col gap-gap-card"><div class="flex items-center justify-between gap-sm"><h2 class="font-title text-title-md text-light-ink-primary dark:text-dark-ink-primary shrink-0">예제</h2><span class="font-mono text-mono-sm text-light-ink-muted dark:text-dark-ink-muted text-right">${esc(studySource(p))}</span></div><p class="font-body text-body-md text-light-ink-primary dark:text-dark-ink-primary break-keep">${esc(q)}</p>
  ${sol.length?btn(icon('play_arrow')+'<span class="switch-label">풀이 보기</span>',"openPanel(this,'example-solution','풀이 보기')",'w-full inline-flex items-center justify-center gap-xs min-h-[44px] px-page-x rounded-control bg-light-brand-soft dark:bg-dark-brand-soft text-light-on-brand-soft dark:text-dark-on-brand-soft font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]','aria-expanded="false" aria-controls="example-solution"')+`<div id="example-solution" hidden class="rounded-control bg-light-focus-bg dark:bg-dark-focus-bg border border-light-active-tint dark:border-dark-active-border/40 p-page-x flex flex-col gap-xs animate-panel-in"><p class="font-body text-body-md text-light-ink-primary dark:text-dark-ink-primary tabular-nums break-keep">${sol.map(esc).join('<br>')}</p></div>`:''}</section>`:'';
  const meta=`<div class="border-t border-light-line-subtle dark:border-dark-line-subtle pt-gap-card flex flex-col gap-xs text-light-ink-muted dark:text-dark-ink-muted">${g['연습']?`<p class="font-caption text-caption tabular-nums break-keep">연습 문제 · ${get('연습')}</p>`:''}<p class="font-caption text-caption tabular-nums break-keep">${esc(studySource(p))}</p></div>`;
- const pre=st.ox&&!review&&!s.lpick?`<article class="bg-light-surface-card dark:bg-dark-surface-card rounded-card p-card-pad flex flex-col gap-gap-inner">${titleRow}<div class="tiny">먼저 맞혀봐 · 기록 안 됨</div><p class="font-headline text-headline-md text-light-ink-primary dark:text-dark-ink-primary break-keep">${esc(st.ox.question)}</p><div class="grid grid-cols-2 gap-sm">${['O','X'].map(x=>btn(x,`lpick('${x}')`,'min-h-[52px] rounded-control bg-light-surface-bg dark:bg-dark-surface-subtle text-light-ink-primary dark:text-dark-ink-primary font-headline text-headline-md transition-transform duration-tap ease-tap active:scale-[0.97]')).join('')}</div>${btn('모르겠어, 설명 볼게',"lpick('-')",'inline-flex items-center justify-center min-h-[48px] px-page-x rounded-control bg-light-brand-soft dark:bg-dark-brand-soft text-light-on-brand-soft dark:text-dark-on-brand-soft font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]')}</article>`:'';
+ const pre=st.ox&&!review&&!s.lpick?`<article class="bg-light-surface-card dark:bg-dark-surface-card rounded-card p-card-pad flex flex-col gap-gap-inner">${titleRow}<div class="tiny">먼저 맞혀 보세요 · 기록 안 됨</div><p class="font-headline text-headline-md text-light-ink-primary dark:text-dark-ink-primary break-keep">${esc(st.ox.question)}</p><div class="grid grid-cols-2 gap-sm">${['O','X'].map(x=>btn(x,`lpick('${x}')`,'min-h-[52px] rounded-control bg-light-surface-bg dark:bg-dark-surface-subtle text-light-ink-primary dark:text-dark-ink-primary font-headline text-headline-md transition-transform duration-tap ease-tap active:scale-[0.97]')).join('')}</div>${btn('설명 보기',"lpick('-')",'inline-flex items-center justify-center min-h-[48px] px-page-x rounded-control bg-light-brand-soft dark:bg-dark-brand-soft text-light-on-brand-soft dark:text-dark-on-brand-soft font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]')}</article>`:'';
  if(pre)return pre+buttons;
  const feedback=st.ox&&s.lpick&&s.lpick!=='-'?preFeedback(st,s.lpick):'';
  const full=`<div class="${panel?'grid grid-cols-1 md:grid-cols-2 gap-gap-card items-stretch':'flex flex-col'}">${intro}${panel}</div>${demo}${hide?'':meta}`;
@@ -387,12 +388,12 @@ function conceptScreen(s,st,n,i){
 function viewBlank(s) {
  const L=M.by[s.lesson],checks=L.checks.filter(c=>!derive().susp.has(c.id));
  const hints=Object.values(L.points).filter(p=>checks.some(c=>c.point_id===p.id)).map(p=>p.question||(p.keywords||'').split(' | ')[0]).filter(Boolean);
- const prompt=esc(L.prompt?.question||'이 단원을 아무것도 보지 말고 설명해 봐.');
+ const prompt=esc(L.prompt?.question||'이 단원을 아무것도 보지 말고 설명해 보세요.');
  const buttons=`<div class="grid grid-cols-2 gap-sm">${btn('키워드 힌트','snap();S.session.lastLog=null;S.session.blankHint=true;save();render()','min-h-[44px] rounded-control bg-light-surface-bg dark:bg-dark-surface-subtle text-light-ink-primary dark:text-dark-ink-primary font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]',s.blankHint||!hints.length?'disabled':'') }${btn('체크리스트 보기','S.session.blankShow=true;save();render()','min-h-[44px] rounded-control bg-light-brand-soft dark:bg-dark-brand-soft text-light-on-brand-soft dark:text-dark-on-brand-soft font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]')}</div>`;
  const hint=s.blankHint?`<div class="rounded-control bg-light-recall dark:bg-dark-recall text-light-on-recall dark:text-dark-on-recall px-page-x py-gap-card flex flex-wrap items-center gap-xs"><span class="font-caption text-caption mr-xs">핵심 키워드</span>${hints.map(x=>`<span class="bg-light-surface-card/70 px-sm py-xs rounded-chip font-caption text-caption">${esc(x)}</span>`).join('')}</div>`:'';
  const rows=()=>checks.map(c=>{const p=L.points[c.point_id];return `<label class="ck"><input type="checkbox" ${s.checks[c.id]?'checked':''} onchange="S.session.checks['${J(c.id)}']=this.checked;save();document.getElementById('cnt').textContent=Object.values(S.session.checks).filter(Boolean).length"><span>${checkLabel(p,c)}</span></label>`}).join('');
  return taskHeading('3단계 · 백지 인출','저장 안 됨')+`<article class="bg-light-surface-card dark:bg-dark-surface-card rounded-card p-card-pad flex flex-col gap-gap-inner"><p class="font-title text-title-md text-light-ink-primary dark:text-dark-ink-primary break-keep">${prompt}</p><textarea id="blankText" rows="4" class="w-full rounded-control bg-light-focus-bg dark:bg-dark-surface-subtle border border-light-line-subtle dark:border-dark-line-subtle p-page-x font-body text-body-md text-light-ink-primary dark:text-dark-ink-primary placeholder:text-light-ink-muted focus:ring-2 focus:ring-brand-primary" aria-label="백지 인출 입력" placeholder="생각나는 대로 적어보세요">${esc(S.blankText)}</textarea>${hint}
- ${s.blankShow?`<div class="rounded-control bg-light-focus-bg dark:bg-dark-focus-bg border border-light-active-tint/60 dark:border-dark-active-border/40 px-page-x py-gap-card flex flex-col gap-xs"><p>써낸 것만 체크해 · <span id="cnt">${Object.values(s.checks).filter(Boolean).length}</span>/${checks.length}</p>${rows()}</div>${btn('채점 끝','finishReview()')}`:buttons}</article>`;
+ ${s.blankShow?`<div class="rounded-control bg-light-focus-bg dark:bg-dark-focus-bg border border-light-active-tint/60 dark:border-dark-active-border/40 px-page-x py-gap-card flex flex-col gap-xs"><p>써낸 것만 체크하세요 · <span id="cnt">${Object.values(s.checks).filter(Boolean).length}</span>/${checks.length}</p>${rows()}</div>${btn('채점 끝','finishReview()')}`:buttons}</article>`;
 }
 function choices(s,answer){
  const done=s.pick!=null;
@@ -403,7 +404,7 @@ function shortCheck(c){
  return keywords.length?`<div class="flex flex-wrap items-center gap-xs"><span class="font-caption text-caption text-light-ink-muted dark:text-dark-ink-muted mr-xs">체크</span>${keywords.map(x=>`<span class="bg-light-recall dark:bg-dark-recall text-light-on-recall dark:text-dark-on-recall px-sm py-xs rounded-chip font-caption text-caption">${esc(x)}</span>`).join('')}</div>`:''
 }
 function confidence(pk){
- return `<div class="border-t border-light-line-subtle dark:border-dark-line-subtle pt-gap-card flex flex-col gap-sm"><div class="flex flex-wrap items-center gap-xs"><span class="bg-light-brand-soft dark:bg-dark-brand-soft text-light-on-brand-soft dark:text-dark-on-brand-soft px-sm py-xs rounded-chip font-label text-label-md tabular-nums">고른 답: ${esc(pk)}</span><span class="font-label text-label-md text-light-ink-body dark:text-dark-ink-body">얼마나 확신해?</span></div><div class="grid grid-cols-3 gap-sm g3">${['확실','애매','찍음'].map((x,i)=>btn(x+' '+(i+1),`S.session.conf='${x}';save();render()`,['min-h-[44px] rounded-control bg-light-success dark:bg-dark-success text-light-on-success dark:text-dark-on-success font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]','min-h-[44px] rounded-control bg-light-recall dark:bg-dark-recall text-light-on-recall dark:text-dark-on-recall font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]','min-h-[44px] rounded-control bg-light-error dark:bg-dark-error text-light-on-error dark:text-dark-on-error font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]'][i])).join('')}</div></div>`
+ return `<div class="border-t border-light-line-subtle dark:border-dark-line-subtle pt-gap-card flex flex-col gap-sm"><div class="flex flex-wrap items-center gap-xs"><span class="bg-light-brand-soft dark:bg-dark-brand-soft text-light-on-brand-soft dark:text-dark-on-brand-soft px-sm py-xs rounded-chip font-label text-label-md tabular-nums">고른 답: ${esc(pk)}</span><span class="font-label text-label-md text-light-ink-body dark:text-dark-ink-body">얼마나 확신하나요?</span></div><div class="grid grid-cols-3 gap-sm g3">${['확실','애매','찍음'].map((x,i)=>btn(x+' '+(i+1),`S.session.conf='${x}';save();render()`,['min-h-[44px] rounded-control bg-light-success dark:bg-dark-success text-light-on-success dark:text-dark-on-success font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]','min-h-[44px] rounded-control bg-light-recall dark:bg-dark-recall text-light-on-recall dark:text-dark-on-recall font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]','min-h-[44px] rounded-control bg-light-error dark:bg-dark-error text-light-on-error dark:text-dark-on-error font-label text-label-md transition-transform duration-tap ease-tap active:scale-[0.97]'][i])).join('')}</div></div>`
 }
 
 function guestStart(){
@@ -454,10 +455,62 @@ function homeExtras(p){let h="";
   const wd = wrongDeck();
   if (wd.length) h += `<h2>연습</h2><div class="box row"><div class="grow">틀린 카드·약점 카드 ${wd.length}개<div class="tiny">복습 일정에 영향 없이 반복</div></div><button class="b s" onclick="startPractice(wrongDeck().slice(0,40),'틀린 카드 연습')">연습</button></div>`;
   const bt = (S.backTo || []).filter(id => M.by[id] && M.order.includes(id));
-  if (bt.length) h += `<h2>틀린 문제에서 돌아갈 단원</h2>${bt.map(id => `<div class="box row"><div class="grow">${T(id)}<div class="tiny">${esc(M.by[id].info.subject)} · ${esc(id)}</div></div><button class="b s" onclick="S.backTo=(S.backTo||[]).filter(x=>x!=='${J(id)}');save();startReview('${J(id)}', true)">학습 화면</button><button class="b s" onclick="S.backTo=(S.backTo||[]).filter(x=>x!=='${J(id)}');save();render()">지우기</button></div>`).join('')}`;
+  if (bt.length) h += `<h2>틀린 문제에서 돌아갈 단원</h2>${bt.map(id => `<div class="box row"><div class="grow">${T(id)}<div class="tiny">${esc(M.by[id].info.subject)} · ${esc(id)}</div></div><button class="b s" onclick="if(startReview('${J(id)}',true))setReturnUnit('${J(id)}',false)">학습 화면</button><button class="b s" onclick="setReturnUnit('${J(id)}',false);render()">지우기</button></div>`).join('')}`;
   if (p.probTodo.length || p.probRetry.length) {
     h += `<h2>문제</h2>`;
     if (p.probTodo.length) h += `<div class="box row"><div class="grow">아직 안 푼 문제 ${p.probTodo.length}개<div class="tiny">회차를 시작한 단원의 교재 문제</div></div><button class="b s" onclick="startProblems(plan().probTodo.slice(0,15).map(c=>c.id),'안 푼 문제')">${Math.min(15,p.probTodo.length)}개 풀기</button></div>`;
     if (p.probRetry.length) h += `<div class="box row"><div class="grow">다시 풀 문제 ${p.probRetry.length}개<div class="tiny">마지막에 틀린 문제</div></div><button class="b s" onclick="startProblems(plan().probRetry.map(c=>c.id),'다시 풀 문제')">풀기</button></div>`;
   }
 return h;}
+
+
+// A suspended session keeps its queue and undo history. The scratch text stays private.
+function sessionName(s){return s.kind==='review'?M.by[s.lesson]?.info.title||s.lesson:s.title}
+function pauseCurrent(){
+ const s=S.session;
+ if(!s||s.stage==='done')return true;
+ if(!confirm('진행 중인 「'+sessionName(s)+'」 회차를 보관하고 다른 학습을 시작할까요? 홈에서 이어갈 수 있어요.'+(s.stage==='blank'?' 백지에 입력한 글은 저장되지 않아요.':'')))return false;
+ s.pausedAt=Date.now();S.paused.push(s);S.session=null;S.blankText='';return true;
+}
+function resumePaused(i){
+ const s=S.paused[i];if(!s||!pauseCurrent())return false;
+ S.paused.splice(i,1);
+ for(const k of ['t0','startTs','blankT0','learnT0'])if(s[k])s[k]+=Math.max(0,Date.now()-s.pausedAt);
+ delete s.pausedAt;
+ S.session=s;S.blankText='';save();go('session');return true
+}
+function parkedList(){
+ if(!S.paused.length)return '';
+ return '<section class="box"><h2>보관한 회차</h2>'+S.paused.map((s,i)=>'<div class="it row"><span class="grow">'+esc(sessionName(s))+' · '+(s.stage==='learn'?'학습 '+((s.lp||0)+1):s.stage==='blank'?'백지':(s.i+1)+'/'+s.queue.length)+'</span>'+btn('이어서 학습','resumePaused('+i+')','b s')+'</div>').join('')+'</section>';
+}
+function setReturnUnit(id,on){
+ const ids=new Set(S.backTo);if(on)ids.add(id);else ids.delete(id);
+ S.backTo=[...ids];return store.set('backTo',S.backTo)
+}
+function previousCards(){
+ return S.session.hist.map(h=>JSON.parse(h)).filter(s=>s.queue?.[s.i]&&M.card(s.queue[s.i]));
+}
+function showPrevious(i){
+ const past=previousCards();i=i??past.length-1;if(!past[i])return;
+ const s=past[i],c=M.card(s.queue[s.i]);
+ const picked=s.pick==null?'':(mcOf(c)?.ans?CIR[s.pick-1]:s.pick);
+ showSheet('이전 답안 · '+(i+1)+'/'+past.length,
+ '<div class="tiny">읽기 전용 · 채점 기록은 유지돼요.</div><div class="whitespace-pre-line">'+esc(questionText(c))+'</div>'+imgTag(c.id)+
+ (picked?'<p>내 답 · '+esc(picked)+'</p>':'')+'<div class="a">'+esc(c.answer)+'</div><div class="btns">'+
+ btn('이전','showPrevious('+(i-1)+')','b',i?'':'disabled')+btn('다음','showPrevious('+(i+1)+')','b',i+1<past.length?'':'disabled')+'</div>');
+}
+function questionText(c){
+ const q=String(c.question||'');
+ if(c.kind!=='problem'||M.by[c.lesson_id]?.info.subject!=='수학')return q;
+ const m=q.match(/^([^\n]+)\r?\n\s*\n문제\s*[:：]\s*([\s\S]+)$/);
+ return m&&(/-D\d+/.test(c.id)||/^(?:제작|출제|풀이|유형|메모)|(?:한다|이다|진다|구하라)\.$/.test(m[1].trim()))?m[2]:q
+}
+const causeLabels=['개념','계산','발상','시간','실수','독해','함정','자료해석'];
+function causes(tag=''){
+ return '<div class="tiny">틀린 이유를 선택해 주세요.</div><div class="btns cz" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">'+causeLabels.map((x,i)=>btn(x+'<span class="kbd">'+(i+1)+'</span>',"rate('wrong','"+x+tag+"')",'b bad','data-cause="'+(i+1)+'"')).join('')+'</div>'
+}
+function restImpact(p){
+ const all=simulateAll(150,'rest'),risk=all.forecasts.filter(f=>f.invalid||f.known&&f.late).length;
+ const tomorrow=all.days[1].fresh;
+ return '<details class="tiny"><summary>오늘 쉬면 달라지는 일정</summary><p>내일 새 단원 '+tomorrow.length+'개 예상 · 전체 하루 상한 '+p.maxNew+'개 · 기한 초과 예상 '+risk+'개 목표</p>'+p.goals.map((G,i)=>'<p>'+esc(G.g.name)+' · '+esc(goalStatus(G,all.forecasts[i]))+'</p>').join('')+'</details>'
+}

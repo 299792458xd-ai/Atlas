@@ -1,6 +1,6 @@
-// Atlas v37. Only local, public application assets belong in this cache.
+// Atlas v38. Only local, public application assets belong in this cache.
 // User records, imported images, and synchronization requests stay separate.
-const CACHE='atlas-shell-37';
+const CACHE='atlas-shell-38';
 const FILES=[
  "./atlas-icon.svg",
  "./atlas-ui.js",
